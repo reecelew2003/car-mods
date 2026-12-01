@@ -75,6 +75,14 @@
     </div>
     <div id="car-list" class="car-strip"></div>
     <form id="add-car-form" class="form-grid hidden">
+      <div class="span2 reg-lookup">
+        <label for="reg-lookup-input">Look up by registration</label>
+        <div class="row">
+          <input id="reg-lookup-input" placeholder="Registration, e.g. AB12CDE" autocomplete="off" maxlength="8">
+          <button type="button" id="reg-lookup-btn" class="btn primary">Look up</button>
+        </div>
+        <p id="reg-lookup-status" class="muted">DVLA fills in make, year and colour — it doesn't give the model or trim, so pick those below.</p>
+      </div>
       <select name="make" required></select>
       <input name="make_other" placeholder="Make (type your own)" class="hidden">
       <select name="model" required></select>

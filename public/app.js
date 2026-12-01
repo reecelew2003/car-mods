@@ -563,6 +563,52 @@ document.querySelectorAll('.tab').forEach((t) => {
 
 setupCarForm($('#add-car-form'));
 setupCarForm($('#edit-car-form'));
+
+// ---- Registration lookup (Add Car) --------------------------------------
+// Types a UK reg, calls GET /api/lookup/reg, and fills in what DVLA
+// returns: make, year, colour and registration. DVLA does NOT return
+// the model or trim, so those are left for the user to pick from the
+// dropdowns and check before saving — the lookup never invents them.
+// Fuel / engine / tax / MOT details from DVLA are shown in the status
+// line and, if the notes box is empty, added there too.
+async function lookupReg() {
+  const input = $('#reg-lookup-input');
+  const btn = $('#reg-lookup-btn');
+  const status = $('#reg-lookup-status');
+  const reg = (input.value || '').trim();
+  if (!reg) { status.textContent = 'Type a registration first.'; return; }
+  btn.disabled = true;
+  btn.textContent = 'Looking up…';
+  status.textContent = 'Looking up ' + reg.toUpperCase() + ' with DVLA…';
+  try {
+    const data = await api('/api/lookup/reg?reg=' + encodeURIComponent(reg));
+    const form = $('#add-car-form');
+    if (data.make) form._setVehicle({ make: data.make, model: '', year: data.year || '' });
+    else if (data.year) form.elements.year.value = String(data.year);
+    form.elements.registration.value = data.registration || reg.toUpperCase().replace(/\s+/g, '');
+    if (data.colour) form.elements.colour.value = data.colour;
+    const bits = [];
+    if (data.fuel_type) bits.push(data.fuel_type);
+    if (data.engine_capacity_cc) bits.push(data.engine_capacity_cc + 'cc');
+    if (data.tax_status) bits.push('tax: ' + data.tax_status);
+    if (data.mot_status) bits.push('MOT: ' + data.mot_status + (data.mot_expiry_date ? ' until ' + data.mot_expiry_date : ''));
+    const found = [data.make, data.year, data.colour].filter(Boolean).join(' · ');
+    status.textContent = 'Found: ' + (found || 'vehicle') + (bits.length ? ' — DVLA: ' + bits.join(', ') + '.' : '.') +
+      ' DVLA doesn\u2019t give the model or trim — pick those below and check everything before saving.';
+    if (!form.elements.notes.value.trim() && bits.length) {
+      form.elements.notes.value = 'DVLA: ' + bits.join(', ') + '.';
+    }
+  } catch (e) {
+    status.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Look up';
+  }
+}
+$('#reg-lookup-btn').onclick = lookupReg;
+$('#reg-lookup-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); lookupReg(); }
+});
 $('#show-add-car').onclick = () => $('#add-car-form').classList.toggle('hidden');
 $('#add-car-form').addEventListener('submit', async (e) => {
   e.preventDefault();

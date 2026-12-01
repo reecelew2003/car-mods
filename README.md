@@ -57,6 +57,18 @@ Car Mods app, rebuilt as standalone deployable code.
   Results are cached server-side for 10 minutes per query.
   Non-wheel searches (e.g. coilovers) do not show Wheelbase
   listings or links.
+- **Registration lookup — find a car by its plate.** In Add Car,
+  type a UK registration and tap **Look up**. The app asks the DVLA
+  Vehicle Enquiry Service (the official source) and fills in the
+  make, year and colour, plus the registration itself — then you
+  pick the model and trim from the dropdowns and check everything
+  before saving. **DVLA does not return the model or trim** (and it
+  never returns owner details), so those are never filled in for you
+  and nothing is invented: fuel type, engine size, tax status and
+  MOT status from DVLA are shown alongside the result and added to
+  the car's notes if the notes box is empty. Without a DVLA key the
+  lookup button says a key is needed instead of guessing. See
+  "Registration lookup" below for how to get a key.
 - **Admin panel — visitor tracking.** Every page load is counted
   server-side in a `visits` table: when it happened, which page path
   was loaded (`/`, `/admin`, `/share/<token>`, …), and a visitor
@@ -89,6 +101,43 @@ Car Mods app, rebuilt as standalone deployable code.
   email = '...';`). There is no admin UI for managing users.
 - **Months are calendar months in the database server's timezone**
   (UTC on Railway), so "this month" flips over at midnight UTC.
+
+## Registration lookup
+
+Add Car has a **Look up by registration** box at the top. Type a UK
+registration (e.g. AB12CDE) and tap **Look up** — the server calls the
+DVLA Vehicle Enquiry Service and fills in what DVLA returns.
+
+**What DVLA returns:** make, year of manufacture, colour, fuel type,
+engine size (cc), tax status / tax due date, MOT status / expiry, year
+of first registration, CO2 emissions. The app fills in make, year,
+colour and registration from that, shows the fuel / engine / tax / MOT
+details, and adds them to the car's notes if the notes box is empty.
+
+**What DVLA does NOT return:** the model, the trim/spec, or any owner
+details. So the model and trim are always left for you to pick from
+the dropdowns (falling back to "Other…" + typed value if the model
+isn't listed) and check before you save the car. Nothing is invented.
+
+**Getting a key (free):**
+1. Go to DVLA's developer portal:
+   https://developer-portal.driver-vehicle-licensing.api.gov.uk/
+   and apply for a Vehicle Enquiry Service API key (one key per
+   company/account — DVLA sometimes pauses new registrations, so if
+   applications are paused when you apply, try again later).
+2. In Railway, in the car-mods service → Variables → New Variable:
+   - Name: `DVLA_API_KEY`
+   - Value: paste the key
+   Then **Deploy** / redeploy the service.
+3. The lookup calls `POST https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/vehicles`
+   with header `x-api-key` and body `{"registrationNumber": "<VRN>"}`,
+   via this server's `GET /api/lookup/reg?reg=<reg>` (signed-in users
+   only; results are cached for 10 minutes per registration). The key
+   is never sent to the browser.
+
+**Without a key:** the lookup returns a clear message saying a DVLA
+API key is needed and where to get one — the app never guesses a
+vehicle, and it never scrapes a reg-check website.
 
 ## Features
 
@@ -137,6 +186,9 @@ Car Mods app, rebuilt as standalone deployable code.
   `GET /api/admin/stats` (admin only — 403 for everyone else),
   `GET /api/finder/wheelbase?q=<query>` (signed in only — live
   Wheelbase Alloys listings for wheel searches, see above),
+  `GET /api/lookup/reg?reg=<reg>` (signed in only — DVLA
+  registration lookup, needs `DVLA_API_KEY`; see "Registration
+  lookup" above),
   `GET/POST /api/cars/:carId/parts`, `PATCH/DELETE /api/parts/:id`,
   `GET/POST /api/cars/:carId/plans`, `PATCH/DELETE /api/plans/:id`,
   `GET /api/health`. Every owner endpoint returns 401 when signed out.
@@ -200,6 +252,11 @@ You need a Railway account and a GitHub account.
    - (Optional) Name: `ADMIN_EMAIL` — Value: your email address. Only
      needed if you want an admin other than the first user to sign up;
      see "Admin panel" above.
+   - (Optional) Name: `DVLA_API_KEY` — Value: your DVLA Vehicle
+     Enquiry Service API key. Only needed for "Look up by
+     registration" when adding a car; without it the lookup explains
+     a key is needed instead of guessing. See "Registration lookup"
+     above for how to get a free key.
    
    `PORT` is set automatically by Railway; do not set it yourself.
 5. **Open the app.** Railway gives the service a domain under
@@ -232,6 +289,11 @@ You need a Railway account and a GitHub account.
 - **Shared links are unguessable, not password-protected.** Anyone who
   has a share link can view that car. If a link leaks, turn sharing off
   or regenerate it.
+- **Registration lookup needs a DVLA key, and DVLA doesn't give
+  model or trim.** Without `DVLA_API_KEY` the lookup says a key is
+  needed. Even with a key, DVLA returns make, year, colour, fuel,
+  engine size, tax and MOT details — not the model or trim — so
+  those always need picking by hand. See "Registration lookup".
 - **Parts finder is mostly links, not live listings.** It links out to
   eBay UK / Google Shopping searches. The exception is Wheelbase
   Alloys for wheel searches, where real listings are fetched live

@@ -471,6 +471,124 @@ app.get('/api/finder/wheelbase', requireAuth, asyncHandler(async (req, res) => {
   res.json(result);
 }));
 
+// ---- Registration lookup (DVLA Vehicle Enquiry Service) -----------------
+// Official UK source: POST https://driver-vehicle-licensing.api.gov.uk/
+// vehicle-enquiry/v1/vehicles with header x-api-key, body
+// {"registrationNumber": "<VRN>"}. A free key is issued from DVLA's
+// developer portal (developer-portal.driver-vehicle-licensing.api.gov.uk)
+// — set it as the DVLA_API_KEY env var (Railway: service Variables).
+//
+// What DVLA actually returns — and what it does NOT:
+//   Returns: make, yearOfManufacture, colour, fuelType, engineCapacity,
+//   taxStatus, motStatus, yearOfFirstRegistration, co2Emissions, ...
+//   Does NOT return: model, trim/spec, or owner details. So this
+//   endpoint fills in make, year and colour, and returns fuel/engine/
+//   tax/MOT details for the user to see — the model and trim are left
+//   for the user to pick from the dropdowns and confirm before saving.
+//   Nothing is ever invented here: with no key, or a lookup that finds
+//   nothing, the endpoint says so instead of guessing a vehicle.
+const DVLA_API_KEY = (process.env.DVLA_API_KEY || '').trim();
+const DVLA_URL = 'https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/vehicles';
+const regLookupCache = new Map(); // normalised reg -> { at, result }
+
+function titleCaseWord(s) {
+  return String(s || '').toLowerCase().replace(/(^|[\s-])([a-z])/g, (m, sep, ch) => sep + ch.toUpperCase());
+}
+// DVLA returns makes in capitals ("FORD", "MERCEDES-BENZ"). Normalise to
+// the capitalisation the frontend dropdowns use, so a looked-up make
+// lands on the right dropdown option instead of "Other".
+function normaliseMake(make) {
+  const upper = String(make || '').trim().toUpperCase();
+  const known = {
+    'AUDI': 'Audi', 'BMW': 'BMW', 'FORD': 'Ford', 'HONDA': 'Honda',
+    'HYUNDAI': 'Hyundai', 'KIA': 'Kia', 'MERCEDES-BENZ': 'Mercedes-Benz',
+    'MERCEDES': 'Mercedes-Benz', 'NISSAN': 'Nissan', 'PEUGEOT': 'Peugeot',
+    'RENAULT': 'Renault', 'SEAT': 'Seat', 'SKODA': 'Skoda',
+    'TOYOTA': 'Toyota', 'VAUXHALL': 'Vauxhall', 'VOLKSWAGEN': 'Volkswagen',
+    'VOLVO': 'Volvo',
+  };
+  return known[upper] || titleCaseWord(upper);
+}
+
+app.get('/api/lookup/reg', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const reg = String(req.query.reg || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!/^[A-Z0-9]{2,8}$/.test(reg)) {
+    return res.status(400).json({ error: 'Enter a valid UK registration, e.g. AB12CDE.' });
+  }
+  if (!DVLA_API_KEY) {
+    return res.status(503).json({
+      error: 'Registration lookup needs a DVLA API key. Get a free key from DVLA\u2019s developer portal (developer-portal.driver-vehicle-licensing.api.gov.uk), then set DVLA_API_KEY in Railway (service Variables) and redeploy — see README.md.',
+      code: 'dvla_key_missing',
+    });
+  }
+  const cached = regLookupCache.get(reg);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+    return res.json({ ...cached.result, cached: true });
+  }
+  let dvla;
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    let response;
+    try {
+      response = await fetch(DVLA_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'x-api-key': DVLA_API_KEY,
+          'User-Agent': 'Car Mods reg lookup',
+        },
+        body: JSON.stringify({ registrationNumber: reg }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (response.status === 404) {
+      return res.status(404).json({ error: 'No vehicle found for that registration. Check the plate and try again.' });
+    }
+    if (response.status === 400) {
+      return res.status(400).json({ error: 'That registration was not accepted by DVLA. Check the plate and try again.' });
+    }
+    if (response.status === 401 || response.status === 403) {
+      return res.status(502).json({ error: 'DVLA rejected the API key. Check DVLA_API_KEY in Railway and redeploy.' });
+    }
+    if (response.status === 429) {
+      return res.status(502).json({ error: 'DVLA rate limit reached — wait a minute and try again.' });
+    }
+    if (!response.ok) {
+      return res.status(502).json({ error: 'DVLA lookup failed (HTTP ' + response.status + '). Try again in a moment.' });
+    }
+    dvla = await response.json();
+  } catch (e) {
+    console.error('DVLA lookup failed:', e.message);
+    return res.status(502).json({ error: 'DVLA could not be reached just now — try again in a moment.' });
+  }
+  const result = {
+    registration: reg,
+    make: normaliseMake(dvla.make),
+    // DVLA does not return a model — the user picks it from the dropdown.
+    model: null,
+    // DVLA does not return trim/spec either — the user fills that in.
+    trim: null,
+    year: dvla.yearOfManufacture || dvla.yearOfFirstRegistration || null,
+    colour: dvla.colour ? titleCaseWord(dvla.colour) : null,
+    fuel_type: dvla.fuelType ? titleCaseWord(dvla.fuelType) : null,
+    engine_capacity_cc: dvla.engineCapacity != null ? Number(dvla.engineCapacity) : null,
+    tax_status: dvla.taxStatus || null,
+    tax_due_date: dvla.taxDueDate || null,
+    mot_status: dvla.motStatus || null,
+    mot_expiry_date: dvla.motExpiryDate || dvla.motExpiry || null,
+    year_of_first_registration: dvla.yearOfFirstRegistration || null,
+    co2_emissions: dvla.co2Emissions != null ? Number(dvla.co2Emissions) : null,
+    note: 'DVLA does not return the model or trim — pick those from the dropdowns below and check them before saving.',
+  };
+  regLookupCache.set(reg, { at: Date.now(), result });
+  if (regLookupCache.size > 50) regLookupCache.delete(regLookupCache.keys().next().value);
+  res.json(result);
+}));
+
 // ---- Auth ---------------------------------------------------------------
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

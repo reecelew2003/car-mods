@@ -88,6 +88,11 @@ input:focus, select:focus, textarea:focus {
   box-shadow:0 0 0 3px rgba(255,122,24,.3);
 }
 .form-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+/* Registration lookup row at the top of the Add Car form */
+.reg-lookup label { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
+.reg-lookup input { flex:1; min-width:0; text-transform:uppercase; }
+.reg-lookup .btn { flex:none; }
+.reg-lookup p { margin:6px 0 0; font-size:13px; }
 .span2 { grid-column:span 2; }
 .car-strip { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
 .car-strip .btn.active { background:var(--grad); }
