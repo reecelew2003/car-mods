@@ -59,6 +59,409 @@ const CAR_MAKES = {
   'Volkswagen': ['Golf', 'Polo', 'Passat', 'Tiguan', 'T-Roc', 'Up!', 'ID.3', 'ID.4', 'ID. Buzz', 'Arteon', 'Touareg', 'Taigo', 'Transporter'],
   'Volvo': ['XC40', 'XC60', 'XC90', 'V40', 'S60', 'S90', 'V60', 'C40', 'EX30', 'EX90'],
 };
+// ---- Trim / spec dropdowns -------------------------------------------
+// Real trim/spec levels per make + model, keyed "Make Model".
+// Trims vary by year/generation, so this is a helpful shortlist,
+// not an exact per-year list — "Other" always lets the user type
+// their own. Models with no specific list fall back to
+// GENERIC_TRIMS. Nothing here is invented: these are trim names
+// the manufacturers actually used. DVLA does not return trim,
+// so trim is always picked by hand after a registration lookup.
+const CAR_TRIMS = {
+  "Abarth 124 Spider": ["124 Spider", "GT"],
+  "Abarth 500": ["500", "Turismo", "Competizione", "Esseesse"],
+  "Abarth 595": ["595", "Turismo", "Competizione", "Esseesse", "Trofeo"],
+  "Abarth 695": ["695", "70th Anniversario", "Tributo 131 Rally"],
+  "Abarth Grande Punto": ["Grande Punto", "Esseesse"],
+  "Alfa Romeo 159": ["Turismo", "Lusso", "Ti"],
+  "Alfa Romeo 4C": ["4C", "Spider", "Launch Edition"],
+  "Alfa Romeo Brera": ["SV", "S", "Prodrive S"],
+  "Alfa Romeo Giulia": ["Sprint", "Veloce", "Ti", "Super", "Quadrifoglio"],
+  "Alfa Romeo Giulietta": ["Sprint", "Veloce", "Quadrifoglio Verde", "Sportiva"],
+  "Alfa Romeo Junior": ["Elettrica", "Ibrida", "Veloce"],
+  "Alfa Romeo MiTo": ["Sprint", "Veloce", "Quadrifoglio Verde"],
+  "Alfa Romeo Spider": ["Spider", "JTS"],
+  "Alfa Romeo Stelvio": ["Sprint", "Veloce", "Ti", "Quadrifoglio"],
+  "Alfa Romeo Tonale": ["Sprint", "Ti", "Veloce", "Tributo Italiano"],
+  "Alpine A110": ["A110", "GT", "S", "R", "Legende", "R Turini"],
+  "Alpine A290": ["GT", "GT Premium", "GTS"],
+  "Alpine A390": ["GT", "GTS"],
+  "Aston Martin DB11": ["V8", "V12", "AMR", "Volante"],
+  "Aston Martin DB12": ["DB12", "Volante"],
+  "Aston Martin DBS": ["Superleggera", "Volante"],
+  "Aston Martin DBX": ["DBX", "707"],
+  "Aston Martin Valkyrie": ["Valkyrie", "AMR Pro"],
+  "Aston Martin Vanquish": ["Vanquish", "Volante"],
+  "Aston Martin Vantage": ["Vantage", "F1 Edition", "S", "Roadster"],
+  "Audi A1": ["SE", "Sport", "S line", "Black Edition", "S1"],
+  "Audi A3": ["SE", "Sport", "S line", "Black Edition", "S3", "RS3"],
+  "Audi A4": ["SE", "Sport", "S line", "Black Edition", "S4", "RS4"],
+  "Audi A5": ["SE", "Sport", "S line", "Black Edition", "S5", "RS5"],
+  "Audi A6": ["SE", "Sport", "S line", "Black Edition", "S6", "RS6"],
+  "Audi A7": ["Sport", "S line", "Black Edition", "S7", "RS7"],
+  "Audi A8": ["SE", "Sport", "S line", "Black Edition", "S8"],
+  "Audi Q2": ["SE", "Sport", "S line", "Black Edition", "SQ2"],
+  "Audi Q3": ["SE", "Sport", "S line", "Black Edition", "RS Q3"],
+  "Audi Q5": ["SE", "Sport", "S line", "Black Edition", "SQ5"],
+  "Audi Q7": ["SE", "Sport", "S line", "Black Edition", "SQ7", "Vorsprung"],
+  "Audi R8": ["R8 V10", "R8 V10 performance", "R8 GT"],
+  "Audi RS3": ["RS3", "RS3 Carbon Black", "RS3 Vorsprung"],
+  "Audi RS6": ["RS6 Avant", "RS6 Avant Carbon Black", "RS6 Avant Vorsprung"],
+  "Audi S3": ["S3", "S3 Black Edition", "S3 Vorsprung"],
+  "Audi TT": ["Sport", "S line", "Black Edition", "TTS", "TT RS"],
+  "Audi e-tron": ["Technik", "Sport", "S line", "Black Edition", "Vorsprung"],
+  "BMW 1 Series": ["SE", "Sport", "M Sport", "M135i", "M140i"],
+  "BMW 2 Series": ["SE", "Sport", "M Sport", "M235i", "M240i"],
+  "BMW 3 Series": ["SE", "Sport", "M Sport", "M340i", "M340d", "M3", "M3 Competition"],
+  "BMW 4 Series": ["SE", "M Sport", "M440i", "M4", "M4 Competition"],
+  "BMW 5 Series": ["SE", "M Sport", "M550i", "M5", "M5 Competition"],
+  "BMW 6 Series": ["SE", "M Sport", "640i", "650i"],
+  "BMW 7 Series": ["SE", "M Sport", "740i", "750i", "760Li"],
+  "BMW 8 Series": ["M Sport", "M850i", "M8"],
+  "BMW M2": ["M2", "M2 Competition", "M2 CS"],
+  "BMW M3": ["M3", "M3 Competition", "M3 CS"],
+  "BMW M4": ["M4", "M4 Competition", "M4 CSL"],
+  "BMW M5": ["M5", "M5 Competition", "M5 CS"],
+  "BMW X1": ["SE", "Sport", "xLine", "M Sport"],
+  "BMW X2": ["SE", "Sport", "M Sport", "M35i"],
+  "BMW X3": ["SE", "Sport", "xLine", "M Sport", "M40i", "M40d"],
+  "BMW X4": ["SE", "xLine", "M Sport", "M40i", "M40d"],
+  "BMW X5": ["SE", "xLine", "M Sport", "M50i", "M50d", "M"],
+  "BMW X6": ["xLine", "M Sport", "M50i", "M"],
+  "BMW Z4": ["Sport", "M Sport", "sDrive20i", "sDrive30i", "M40i"],
+  "BMW i3": ["i3", "i3s"],
+  "BMW i4": ["eDrive35", "eDrive40", "M50"],
+  "BMW iX": ["xDrive40", "xDrive50", "M60"],
+  "BYD Atto 3": ["Comfort", "Design"],
+  "BYD Dolphin": ["Active", "Boost", "Comfort", "Design"],
+  "BYD Han": ["Executive", "Design"],
+  "BYD Seal": ["Design", "Excellence", "Excellence AWD"],
+  "BYD Seal U": ["Comfort", "Design"],
+  "BYD Tang": ["Flagship"],
+  "Bentley Bentayga": ["Bentayga", "S", "Speed", "EWB"],
+  "Bentley Continental GT": ["GT", "GT Speed", "Mulliner"],
+  "Bentley Flying Spur": ["Flying Spur", "S", "Speed", "Mulliner"],
+  "Bentley Mulsanne": ["Mulsanne", "Speed"],
+  "Citroen Ami": ["Ami", "Pop", "Vibe"],
+  "Citroen Berlingo": ["Feel", "Flair", "XTR"],
+  "Citroen C1": ["Touch", "Feel", "Flair"],
+  "Citroen C3": ["Feel", "Flair", "Shine", "Plus", "Max"],
+  "Citroen C3 Aircross": ["Feel", "Flair", "Shine", "Plus", "Max"],
+  "Citroen C4": ["Feel", "Shine", "Plus", "Max", "Flair"],
+  "Citroen C5 Aircross": ["Feel", "Flair", "Shine", "Plus", "Max"],
+  "Citroen C5 X": ["Feel", "Shine", "Plus", "Max"],
+  "Citroen e-C4": ["Feel", "Shine", "Plus", "Max"],
+  "Cupra Ateca": ["V1", "V2", "VZ1", "VZ2", "VZ3"],
+  "Cupra Born": ["V1", "V2", "V3", "VZ"],
+  "Cupra Formentor": ["V1", "V2", "VZ1", "VZ2", "VZ3"],
+  "Cupra Leon": ["V1", "V2", "VZ1", "VZ2", "VZ3"],
+  "Cupra Tavascan": ["V1", "V2", "VZ"],
+  "DS DS 3": ["Bastille", "Rivoli", "Opera", "Performance Line"],
+  "DS DS 4": ["Bastille", "Rivoli", "Opera", "Performance Line", "Trocadero"],
+  "DS DS 7": ["Bastille", "Rivoli", "Opera", "Performance Line", "E-Tense"],
+  "DS DS 9": ["Rivoli", "Opera", "Performance Line"],
+  "Dacia Dokker": ["Access", "Ambiance", "Laureate"],
+  "Dacia Duster": ["Essential", "Expression", "Journey", "Extreme"],
+  "Dacia Jogger": ["Essential", "Expression", "Journey", "Extreme"],
+  "Dacia Logan": ["Access", "Essential", "Expression"],
+  "Dacia Sandero": ["Essential", "Expression", "Journey", "Extreme"],
+  "Dacia Spring": ["Essential", "Expression", "Extreme"],
+  "Ferrari 296": ["GTB", "GTS"],
+  "Ferrari 488": ["GTB", "Spider", "Pista"],
+  "Ferrari F8": ["Tributo", "Spider"],
+  "Ferrari Portofino": ["Portofino", "M"],
+  "Ferrari Purosangue": ["Purosangue"],
+  "Ferrari Roma": ["Roma", "Spider"],
+  "Ferrari SF90": ["Stradale", "Spider"],
+  "Fiat 500": ["Pop", "Lounge", "Sport", "S", "Cult", "Dolcevita"],
+  "Fiat 500L": ["Pop", "Lounge", "Cross"],
+  "Fiat 500X": ["Pop", "Lounge", "Cross", "Sport"],
+  "Fiat Doblo": ["Pop", "Lounge"],
+  "Fiat Panda": ["Pop", "Lounge", "Cross", "City Cross"],
+  "Fiat Punto": ["Pop", "Easy", "Lounge", "Sporting"],
+  "Fiat Tipo": ["Easy", "Lounge", "Cross", "S-Design"],
+  "Ford Capri": ["Select", "Premium"],
+  "Ford EcoSport": ["Zetec", "Titanium", "ST-Line"],
+  "Ford Explorer": ["Platinum", "ST-Line", "Premium"],
+  "Ford Fiesta": ["Studio", "Style", "Zetec", "Zetec S", "Titanium", "Titanium X", "ST-Line", "ST-Line X", "ST", "ST-1", "ST-2", "ST-3", "Vignale", "Active", "Active X", "Trend"],
+  "Ford Focus": ["Studio", "Style", "Zetec", "Zetec S", "Titanium", "Titanium X", "ST-Line", "ST-Line X", "ST", "ST-1", "ST-2", "ST-3", "RS", "RS Edition", "Vignale", "Active", "Active X"],
+  "Ford Ka": ["Studio", "Style", "Zetec", "Titanium"],
+  "Ford Kuga": ["Zetec", "Titanium", "ST-Line", "ST-Line X", "Vignale"],
+  "Ford Mondeo": ["Edge", "Zetec", "Titanium", "Titanium X", "ST-Line", "Vignale", "ST220", "Ghia", "Ghia X"],
+  "Ford Mustang": ["EcoBoost", "GT", "GT Premium", "Mach 1", "Dark Horse", "Bullitt"],
+  "Ford Mustang Mach-E": ["Select", "Premium", "GT", "Rally", "California Route 1"],
+  "Ford Puma": ["Titanium", "ST-Line", "ST-Line X", "ST", "Vignale"],
+  "Ford Ranger": ["XL", "XLT", "Wildtrak", "Raptor", "Limited", "Stormtrak"],
+  "Ford Transit": ["Leader", "Trend", "Limited", "Trail", "Sport"],
+  "Genesis G70": ["Premium", "Sport", "Luxury"],
+  "Genesis G80": ["Premium", "Luxury"],
+  "Genesis GV60": ["Premium", "Sport", "Sport Plus"],
+  "Genesis GV70": ["Premium", "Luxury", "Sport"],
+  "Genesis GV80": ["Premium", "Luxury"],
+  "Honda Accord": ["ES", "EX", "Type S", "Type R"],
+  "Honda CR-V": ["Elegance", "Sport", "EX", "Advance"],
+  "Honda Civic": ["SE", "SR", "EX", "Sport", "Type R", "Type R GT"],
+  "Honda HR-V": ["Elegance", "Advance", "Advance Style"],
+  "Honda Jazz": ["SE", "SR", "EX", "Advance", "Crosstar"],
+  "Honda NSX": ["NSX"],
+  "Honda Prelude": ["Prelude"],
+  "Honda Type R": ["Type R", "Type R GT"],
+  "Honda e:Ny1": ["Elegance", "Advance"],
+  "Hyundai Bayon": ["SE", "SE Connect", "Premium"],
+  "Hyundai Ioniq 5": ["SE Connect", "Premium", "Ultimate", "N"],
+  "Hyundai Ioniq 6": ["SE Connect", "Premium", "Ultimate", "First Edition"],
+  "Hyundai Kona": ["SE", "SE Connect", "Premium", "N Line", "N", "Ultimate"],
+  "Hyundai Santa Fe": ["Premium", "Ultimate", "Calligraphy"],
+  "Hyundai Tucson": ["SE", "SE Connect", "Premium", "N Line", "Ultimate"],
+  "Hyundai i10": ["SE", "SE Connect", "Premium", "N Line"],
+  "Hyundai i20": ["SE", "SE Connect", "Premium", "N Line", "N"],
+  "Hyundai i30": ["SE", "SE Connect", "Premium", "N Line", "N"],
+  "Hyundai i30 N": ["N", "N Performance"],
+  "Jaguar E-Pace": ["S", "SE", "R-Dynamic", "HSE"],
+  "Jaguar F-Pace": ["Prestige", "R-Sport", "Portfolio", "S", "SVR"],
+  "Jaguar F-Type": ["R-Dynamic", "R", "SVR", "P450", "P575"],
+  "Jaguar I-Pace": ["S", "SE", "HSE", "400 Sport"],
+  "Jaguar XE": ["S", "SE", "R-Sport", "Portfolio", "R-Dynamic", "300 Sport"],
+  "Jaguar XF": ["SE", "R-Sport", "Portfolio", "R-Dynamic", "300 Sport"],
+  "Jaguar XJ": ["Luxury", "Premium Luxury", "Portfolio", "Autobiography", "XJR"],
+  "Jeep Avenger": ["Longitude", "Altitude", "Summit"],
+  "Jeep Cherokee": ["Longitude", "Limited", "Trailhawk"],
+  "Jeep Compass": ["Longitude", "Limited", "Trailhawk", "S"],
+  "Jeep Grand Cherokee": ["Limited", "Overland", "Summit", "Trailhawk"],
+  "Jeep Renegade": ["Longitude", "Limited", "Trailhawk"],
+  "Jeep Wrangler": ["Sport", "Sahara", "Rubicon"],
+  "Kia Ceed": ["2", "3", "4", "GT-Line", "GT", "GT-Line S"],
+  "Kia EV3": ["Air", "GT-Line", "GT-Line S"],
+  "Kia EV6": ["Air", "GT-Line", "GT-Line S", "GT"],
+  "Kia EV9": ["Air", "GT-Line", "GT-Line S"],
+  "Kia Niro": ["2", "3", "4"],
+  "Kia Picanto": ["1", "2", "3", "GT-Line", "GT-Line S"],
+  "Kia Proceed": ["GT-Line", "GT", "GT-Line S"],
+  "Kia Rio": ["1", "2", "3", "GT-Line S"],
+  "Kia Sorento": ["2", "3", "4", "GT-Line S"],
+  "Kia Sportage": ["2", "3", "4", "GT-Line", "GT-Line S"],
+  "Kia Stinger": ["GT-Line", "GT", "GT S"],
+  "Kia Stonic": ["2", "3", "GT-Line", "GT-Line S"],
+  "Lamborghini Aventador": ["S", "SVJ", "Ultimae"],
+  "Lamborghini Gallardo": ["Gallardo", "Superleggera", "LP560-4"],
+  "Lamborghini Huracan": ["Evo", "STO", "Tecnica", "Sterrato"],
+  "Lamborghini Urus": ["Urus", "S", "Performante", "SE"],
+  "Land Rover Defender": ["S", "SE", "HSE", "X-Dynamic", "X", "V8"],
+  "Land Rover Discovery": ["S", "SE", "HSE", "HSE Luxury", "Landmark"],
+  "Land Rover Discovery Sport": ["S", "SE", "HSE", "HSE Luxury", "R-Dynamic"],
+  "Land Rover Freelander": ["S", "SE", "HSE", "Sport"],
+  "Land Rover Range Rover": ["Vogue", "Vogue SE", "Autobiography", "SVAutobiography", "HSE"],
+  "Land Rover Range Rover Evoque": ["S", "SE", "HSE", "R-Dynamic", "Autobiography"],
+  "Land Rover Range Rover Sport": ["S", "SE", "HSE", "HSE Dynamic", "Autobiography", "SVR"],
+  "Land Rover Velar": ["S", "SE", "HSE", "R-Dynamic", "Autobiography"],
+  "Lexus CT": ["SE", "Luxury", "F Sport", "Premier"],
+  "Lexus ES": ["F Sport", "Premium", "Takumi"],
+  "Lexus IS": ["F Sport", "Premier", "Takumi"],
+  "Lexus LBX": ["Urban", "Premium", "Premium Plus", "Takumi"],
+  "Lexus LC": ["Sport", "Sport+", "Convertible"],
+  "Lexus NX": ["Premium", "Premium Plus", "F Sport", "Takumi"],
+  "Lexus RX": ["Premium", "Premium Plus", "F Sport", "Takumi"],
+  "Lexus RZ": ["Premium", "Premium Plus", "Takumi"],
+  "Lexus UX": ["UX", "F Sport", "Takumi", "Premium Plus"],
+  "Lotus Elan": ["Elan", "Sprint"],
+  "Lotus Eletre": ["Eletre", "S", "R"],
+  "Lotus Elise": ["Sport", "Sprint", "Cup 250"],
+  "Lotus Emira": ["Emira", "V6", "i4"],
+  "Lotus Evora": ["GT410", "GT430"],
+  "Lotus Exige": ["Sport 350", "Sport 410", "Cup 430"],
+  "MG Cyberster": ["Trophy", "GT"],
+  "MG HS": ["Excite", "Exclusive", "Trophy"],
+  "MG MG S5": ["SE", "Trophy"],
+  "MG MG3": ["Excite", "Exclusive", "Trophy"],
+  "MG MG4": ["SE", "Trophy", "XPower", "Long Range"],
+  "MG MG5": ["Excite", "Exclusive"],
+  "MG ZS": ["Excite", "Exclusive", "Trophy"],
+  "Maserati Ghibli": ["GT", "Modena", "Trofeo"],
+  "Maserati GranTurismo": ["Modena", "Trofeo", "Folgore"],
+  "Maserati Grecale": ["GT", "Modena", "Trofeo"],
+  "Maserati Levante": ["GT", "Modena", "Trofeo"],
+  "Maserati MC20": ["MC20", "Cielo"],
+  "Maserati Quattroporte": ["GT", "Modena", "Trofeo"],
+  "Mazda CX-3": ["SE-L", "Sport Lux", "GT Sport", "Centre-Line", "Exclusive-Line"],
+  "Mazda CX-30": ["SE-L", "Sport Lux", "GT Sport", "Centre-Line", "Exclusive-Line", "Homura"],
+  "Mazda CX-5": ["SE-L", "Sport", "GT Sport", "Centre-Line", "Exclusive-Line", "Homura", "Takumi"],
+  "Mazda MX-30": ["SE-L", "Sport Lux", "GT Sport Tech", "Centre-Line", "Exclusive-Line"],
+  "Mazda MX-5": ["SE-L", "Sport", "GT Sport Tech", "Centre-Line", "Exclusive-Line", "Homura"],
+  "Mazda Mazda2": ["SE-L", "Sport", "GT Sport", "Centre-Line", "Exclusive-Line", "Homura"],
+  "Mazda Mazda3": ["SE-L", "Sport Lux", "GT Sport", "Centre-Line", "Exclusive-Line", "Homura"],
+  "Mazda Mazda6": ["SE-L", "Sport", "GT Sport", "Centre-Line", "Exclusive-Line", "Homura"],
+  "Mazda RX-8": ["RX-8", "R3", "Kuro", "Nemesis"],
+  "McLaren 570S": ["570S", "Spider", "GT"],
+  "McLaren 600LT": ["600LT", "Spider"],
+  "McLaren 720S": ["720S", "Spider"],
+  "McLaren Artura": ["Artura", "Spider"],
+  "McLaren GT": ["GT"],
+  "McLaren P1": ["P1", "GTR"],
+  "Mercedes-Benz A-Class": ["SE", "Sport", "AMG Line", "AMG Line Premium", "A35 AMG", "A45 AMG"],
+  "Mercedes-Benz AMG GT": ["GT", "GT S", "GT C", "GT R", "GT Black Series"],
+  "Mercedes-Benz B-Class": ["SE", "Sport", "AMG Line"],
+  "Mercedes-Benz C-Class": ["SE", "Sport", "AMG Line", "AMG Line Premium", "C43 AMG", "C63 AMG"],
+  "Mercedes-Benz CLA": ["AMG Line", "AMG Line Premium", "CLA 35 AMG", "CLA 45 AMG"],
+  "Mercedes-Benz CLS": ["AMG Line", "AMG Line Premium", "CLS 53 AMG"],
+  "Mercedes-Benz E-Class": ["SE", "Sport", "AMG Line", "AMG Line Premium", "E53 AMG", "E63 AMG"],
+  "Mercedes-Benz EQA": ["AMG Line", "AMG Line Premium"],
+  "Mercedes-Benz EQB": ["AMG Line", "AMG Line Premium"],
+  "Mercedes-Benz EQC": ["AMG Line", "AMG Line Premium"],
+  "Mercedes-Benz G-Class": ["AMG Line", "G63 AMG", "G350d"],
+  "Mercedes-Benz GLA": ["SE", "Sport", "AMG Line", "GLA 35 AMG", "GLA 45 AMG"],
+  "Mercedes-Benz GLB": ["AMG Line", "AMG Line Premium", "GLB 35 AMG"],
+  "Mercedes-Benz GLC": ["SE", "Sport", "AMG Line", "GLC 43 AMG", "GLC 63 AMG"],
+  "Mercedes-Benz GLE": ["AMG Line", "AMG Line Premium", "GLE 53 AMG", "GLE 63 AMG"],
+  "Mercedes-Benz GLS": ["AMG Line", "GLS 63 AMG", "Maybach GLS"],
+  "Mercedes-Benz S-Class": ["SE", "AMG Line", "S500", "S580", "AMG S63", "Maybach"],
+  "Mini Aceman": ["Classic", "Sport", "Exclusive", "JCW"],
+  "Mini Clubman": ["Classic", "Sport", "Exclusive", "JCW"],
+  "Mini Convertible": ["Classic", "Sport", "Exclusive", "JCW"],
+  "Mini Cooper": ["Classic", "Sport", "Exclusive", "JCW", "Cooper S", "Cooper SE"],
+  "Mini Countryman": ["Classic", "Sport", "Exclusive", "JCW"],
+  "Mini Paceman": ["Cooper", "Cooper S", "JCW"],
+  "Mitsubishi ASX": ["Verve", "Dynamic", "Exceed"],
+  "Mitsubishi Colt": ["Invite", "Intense", "Instyle"],
+  "Mitsubishi Eclipse Cross": ["Verve", "Design", "Exceed"],
+  "Mitsubishi L200": ["4Life", "Warrior", "Barbarian", "Barbarian X"],
+  "Mitsubishi Outlander": ["Juro", "Intense", "Intense+", "Exceed", "PHEV"],
+  "Mitsubishi Shogun": ["SG2", "SG3", "SG4", "Barbarian"],
+  "Mitsubishi Space Star": ["Verve", "Design"],
+  "Nissan 370Z": ["370Z", "Nismo", "GT Edition"],
+  "Nissan Ariya": ["Engage", "Advance", "Evolve", "Premiere"],
+  "Nissan GT-R": ["Premium", "Nismo", "Track Edition"],
+  "Nissan Juke": ["Visia", "Acenta", "N-Connecta", "Tekna", "N-Design", "Nismo"],
+  "Nissan Leaf": ["Acenta", "N-Connecta", "Tekna", "e+"],
+  "Nissan Micra": ["Visia", "Acenta", "N-Connecta", "Tekna", "N-Sport"],
+  "Nissan Navara": ["Visia", "Acenta", "N-Connecta", "Tekna", "AT32"],
+  "Nissan Note": ["Visia", "Acenta", "N-Connecta", "Tekna"],
+  "Nissan Qashqai": ["Visia", "Acenta Premium", "N-Connecta", "Tekna", "Tekna+", "N-Design"],
+  "Nissan Townstar": ["Acenta", "N-Connecta", "Tekna"],
+  "Nissan X-Trail": ["Visia", "Acenta", "N-Connecta", "Tekna", "Tekna+"],
+  "Peugeot 108": ["Active", "Allure", "Collection"],
+  "Peugeot 2008": ["Active", "Allure", "GT", "GT Line", "GT Premium"],
+  "Peugeot 208": ["Active", "Allure", "GT", "GT Line", "GT Premium"],
+  "Peugeot 3008": ["Active", "Allure", "GT", "GT Line", "GT Premium"],
+  "Peugeot 308": ["Active", "Allure", "GT", "GT Premium", "GT Line"],
+  "Peugeot 5008": ["Active", "Allure", "GT", "GT Line", "GT Premium"],
+  "Peugeot 508": ["Active", "Allure", "GT", "GT Line", "PSE"],
+  "Peugeot Partner": ["Professional", "Asphalt"],
+  "Peugeot Rifter": ["Allure", "GT"],
+  "Polestar Polestar 2": ["Long range Single motor", "Long range Dual motor", "Performance"],
+  "Polestar Polestar 3": ["Long range Dual motor", "Performance"],
+  "Polestar Polestar 4": ["Long range Single motor", "Long range Dual motor", "Performance"],
+  "Porsche 911": ["Carrera", "Carrera S", "Carrera GTS", "Turbo", "Turbo S", "GT3", "GT3 RS", "Targa"],
+  "Porsche Boxster": ["Boxster", "Boxster S", "Boxster GTS", "Spyder"],
+  "Porsche Cayenne": ["Cayenne", "Cayenne S", "Cayenne GTS", "Cayenne Turbo", "Turbo GT"],
+  "Porsche Cayman": ["Cayman", "Cayman S", "Cayman GTS", "GT4", "GT4 RS"],
+  "Porsche Macan": ["Macan", "Macan S", "Macan GTS", "Macan Turbo", "Macan T"],
+  "Porsche Panamera": ["Panamera", "Panamera S", "Panamera GTS", "Turbo", "Turbo S", "Turbo S E-Hybrid"],
+  "Porsche Taycan": ["Taycan", "4S", "Turbo", "Turbo S", "GTS", "Cross Turismo"],
+  "Renault 4": ["Techno", "Iconic"],
+  "Renault 5": ["Techno", "Iconic", "Roland-Garros"],
+  "Renault Arkana": ["Techno", "RS Line", "E-Tech"],
+  "Renault Austral": ["Techno", "Iconic", "Esprit Alpine"],
+  "Renault Captur": ["Play", "Iconic", "Techno", "RS Line", "E-Tech"],
+  "Renault Clio": ["Play", "Iconic", "Techno", "RS Line", "E-Tech"],
+  "Renault Kangoo": ["Play", "Iconic"],
+  "Renault Megane": ["Play", "Iconic", "Techno", "RS Line", "R.S.", "E-Tech"],
+  "Renault Scenic": ["Techno", "Iconic", "Esprit Alpine"],
+  "Renault Twingo": ["Play", "Iconic", "GT"],
+  "Renault Zoe": ["Play", "Iconic", "GT Line", "R135"],
+  "Seat Alhambra": ["SE", "SE L", "Xcellence"],
+  "Seat Arona": ["SE", "SE Technology", "FR", "FR Sport", "Xcellence", "Xcellence Lux"],
+  "Seat Ateca": ["SE", "SE Technology", "FR", "FR Sport", "Xcellence", "Xcellence Lux"],
+  "Seat Ibiza": ["SE", "SE Technology", "FR", "FR Sport", "Xcellence", "Xcellence Lux"],
+  "Seat Leon": ["SE", "SE Dynamic", "FR", "FR Sport", "Xcellence", "e-Hybrid"],
+  "Seat Mii": ["S", "SE", "FR", "electric"],
+  "Skoda Citigo": ["S", "SE", "SE L", "Monte Carlo"],
+  "Skoda Elroq": ["SE", "SE L", "Edition", "SportLine", "vRS"],
+  "Skoda Enyaq": ["Loft", "Lodge", "Lounge", "Suite", "EcoSuite", "SportLine", "vRS"],
+  "Skoda Fabia": ["S", "SE", "SE L", "Monte Carlo", "Colour Edition"],
+  "Skoda Kamiq": ["SE", "SE L", "Monte Carlo"],
+  "Skoda Karoq": ["SE", "SE L", "SportLine", "Edition"],
+  "Skoda Kodiaq": ["SE", "SE L", "SportLine", "vRS", "Laurin & Klement"],
+  "Skoda Octavia": ["S", "SE", "SE L", "vRS", "Laurin & Klement", "SportLine"],
+  "Skoda Scala": ["S", "SE", "SE L", "Monte Carlo"],
+  "Skoda Superb": ["SE", "SE L", "SportLine", "Laurin & Klement"],
+  "Smart #1": ["Pro+", "Premium", "Brabus"],
+  "Smart #3": ["Pro+", "Premium", "Brabus"],
+  "Smart ForFour": ["Passion", "Prime", "Brabus"],
+  "Smart ForTwo": ["Passion", "Prime", "Brabus"],
+  "SsangYong / KGM Actyon": ["K40"],
+  "SsangYong / KGM Korando": ["ELX", "Ultimate"],
+  "SsangYong / KGM Musso": ["Rhino", "Saracen"],
+  "SsangYong / KGM Rexton": ["Ventura", "Ultimate"],
+  "SsangYong / KGM Tivoli": ["ELX", "Ultimate"],
+  "SsangYong / KGM Torres": ["K30", "K40"],
+  "Subaru BRZ": ["SE", "SE Lux", "Sport"],
+  "Subaru Forester": ["XE", "XT", "e-Boxer"],
+  "Subaru Impreza": ["RC", "RX", "WRX", "WRX STI"],
+  "Subaru Outback": ["SE", "SE Premium", "Field", "Touring"],
+  "Subaru Solterra": ["Limited", "Touring"],
+  "Subaru WRX": ["WRX", "WRX STI"],
+  "Subaru XV": ["SE", "SE Premium"],
+  "Suzuki Across": ["E-Four"],
+  "Suzuki Baleno": ["SZ3", "SZ-T", "SZ5"],
+  "Suzuki Ignis": ["SZ3", "SZ-T", "SZ5"],
+  "Suzuki Jimny": ["SZ5", "SZ4"],
+  "Suzuki S-Cross": ["Motion", "Ultra"],
+  "Suzuki Swace": ["Motion", "Ultra"],
+  "Suzuki Swift": ["SZ-L", "SZ-T", "SZ5", "Sport"],
+  "Suzuki Vitara": ["SZ-T", "SZ5", "SZ4"],
+  "Tesla Cybertruck": ["Single Motor", "Dual Motor", "Tri Motor", "Cyberbeast"],
+  "Tesla Model 3": ["Standard Range Plus", "Long Range", "Performance"],
+  "Tesla Model S": ["Long Range", "Plaid"],
+  "Tesla Model X": ["Long Range", "Plaid"],
+  "Tesla Model Y": ["Long Range", "Performance"],
+  "Toyota Aygo X": ["Pure", "Edge", "Exclusive", "Air", "GR Sport"],
+  "Toyota C-HR": ["Icon", "Design", "GR Sport", "Excel", "Dynamic"],
+  "Toyota Camry": ["Design", "Excel"],
+  "Toyota Corolla": ["Icon", "Design", "GR Sport", "Excel"],
+  "Toyota GR Yaris": ["GR", "Circuit Pack", "Convenience Pack"],
+  "Toyota GR86": ["GR86", "GR86 Premium"],
+  "Toyota Hilux": ["Active", "Icon", "Invincible", "Invincible X", "GR Sport"],
+  "Toyota Land Cruiser": ["Icon", "Invincible", "Invincible X", "Utility"],
+  "Toyota Prius": ["Design", "Excel", "GR Sport"],
+  "Toyota RAV4": ["Icon", "Design", "Excel", "GR Sport"],
+  "Toyota Supra": ["Pro", "GR", "2.0 Pro", "3.0 Pro"],
+  "Toyota Yaris": ["Active", "Icon", "Design", "GR Sport", "Excel"],
+  "Toyota bZ4X": ["Pure", "Motion", "Vision", "Premiere"],
+  "Vauxhall Adam": ["Jam", "Glam", "Slam", "Rocks"],
+  "Vauxhall Astra": ["Design", "GS", "Ultimate", "GSe", "SRi"],
+  "Vauxhall Combo": ["Design", "Energy", "Ultimate"],
+  "Vauxhall Corsa": ["Design", "GS", "Ultimate", "Yes", "GS Line"],
+  "Vauxhall Frontera": ["Design", "GS"],
+  "Vauxhall Grandland": ["Design", "GS", "Ultimate"],
+  "Vauxhall Insignia": ["Design", "SRi", "SRi VX-Line", "Elite", "Ultimate", "GSi"],
+  "Vauxhall Mokka": ["Design", "GS", "Ultimate"],
+  "Vauxhall Vivaro": ["Sportive", "Elite"],
+  "Vauxhall Zafira": ["Design", "SRi", "Elite"],
+  "Volkswagen Arteon": ["Elegance", "R-Line", "Shooting Brake R"],
+  "Volkswagen Golf": ["S", "Match", "SE", "GT", "R-Line", "GTI", "GTI Clubsport", "GTD", "GTE", "R", "GTI TCR", "Edition 35", "Life", "Style"],
+  "Volkswagen ID. Buzz": ["Life", "Style", "1st Edition"],
+  "Volkswagen ID.3": ["Pure", "Pro", "Pro S", "Life", "Style", "Max", "GTX"],
+  "Volkswagen ID.4": ["Pure", "Pro", "Life", "Style", "Max", "GTX"],
+  "Volkswagen Passat": ["SE", "SEL", "R-Line", "GTE", "GT", "Elegance"],
+  "Volkswagen Polo": ["S", "SE", "SEL", "R-Line", "GTI", "Match", "Life", "Style"],
+  "Volkswagen T-Roc": ["S", "SE", "Design", "R-Line", "R", "Match", "Life", "Style"],
+  "Volkswagen Taigo": ["Life", "Style", "R-Line"],
+  "Volkswagen Tiguan": ["S", "SE", "SEL", "R-Line", "Elegance", "Life", "Match"],
+  "Volkswagen Touareg": ["SE", "SEL", "R-Line", "Black Edition"],
+  "Volkswagen Transporter": ["Startline", "Trendline", "Highline", "Sportline"],
+  "Volkswagen Up!": ["Take Up!", "Move Up!", "High Up!", "GTI", "e-Up!"],
+  "Volvo C40": ["Plus", "Ultimate", "Recharge"],
+  "Volvo EX30": ["Plus", "Ultra"],
+  "Volvo EX90": ["Plus", "Ultra"],
+  "Volvo S60": ["Momentum", "R-Design", "Inscription", "Plus", "Ultimate", "Polestar Engineered"],
+  "Volvo S90": ["Momentum", "R-Design", "Inscription", "Plus", "Ultimate"],
+  "Volvo V40": ["Momentum", "R-Design", "Inscription", "Cross Country"],
+  "Volvo V60": ["Momentum", "R-Design", "Inscription", "Plus", "Ultimate", "Cross Country"],
+  "Volvo XC40": ["Momentum", "R-Design", "Inscription", "Plus", "Ultimate", "Recharge"],
+  "Volvo XC60": ["Momentum", "R-Design", "Inscription", "Plus", "Ultimate", "Recharge", "Polestar Engineered"],
+  "Volvo XC90": ["Momentum", "R-Design", "Inscription", "Plus", "Ultimate", "Recharge"],
+};
+const GENERIC_TRIMS = ["S", "SE", "Sport", "GT", "GT Line", "SR", "LE", "Touring", "Limited"];
 // Engine types — size + fuel, e.g. "1.6 Petrol". "Other" lets the user
 // type their exact engine (e.g. "1.6 EcoBoost Petrol", "2.0 TDI").
 // The engine type is included in part-finder and similar-car searches
@@ -116,6 +519,8 @@ function setupCarForm(form) {
   const makeOther = form.querySelector('[name="make_other"]');
   const modelOther = form.querySelector('[name="model_other"]');
   const engineOther = form.querySelector('[name="engine_other"]');
+  const trimSel = form.elements.trim;
+  const trimOther = form.querySelector('[name="trim_other"]');
   fillSelect(makeSel, Object.keys(CAR_MAKES), 'Make…');
   fillSelect(yearSel, Array.from({ length: CURRENT_YEAR - 1989 }, (_, i) => String(CURRENT_YEAR - i)), 'Year…', false);
   if (engineSel) fillSelect(engineSel, ENGINE_TYPES, 'Engine type…');
@@ -138,16 +543,36 @@ function setupCarForm(form) {
     else if (keepModel) { modelSel.value = 'Other'; modelOther.classList.remove('hidden'); modelOther.value = keepModel; }
     else modelOther.classList.add('hidden');
   };
+  // Trim / spec: real trims for this make + model where known, the
+  // generic list for anything else (including a typed-in "Other"
+  // model), and no trims at all until a model is picked. Trims vary
+  // by year/generation, so this is a shortlist — "Other" is always
+  // there for a trim that isn't listed.
+  const syncTrims = (make, model, keepTrim) => {
+    if (!trimSel) return;
+    if (!make || !model) { fillSelect(trimSel, [], 'Trim / spec…'); trimOther.classList.add('hidden'); return; }
+    const trims = CAR_TRIMS[make + ' ' + model] || GENERIC_TRIMS;
+    fillSelect(trimSel, trims, 'Trim / spec…');
+    if (keepTrim && trims.includes(keepTrim)) { trimSel.value = keepTrim; trimOther.classList.add('hidden'); }
+    else if (keepTrim) { trimSel.value = 'Other'; trimOther.classList.remove('hidden'); trimOther.value = keepTrim; }
+    else trimOther.classList.add('hidden');
+  };
+  if (trimSel) trimSel.addEventListener('change', () => {
+    const other = trimSel.value === 'Other';
+    trimOther.classList.toggle('hidden', !other);
+    if (!other) trimOther.value = '';
+  });
   makeSel.addEventListener('change', () => {
     const other = makeSel.value === 'Other';
     makeOther.classList.toggle('hidden', !other);
-    if (other) { fillSelect(modelSel, [], 'Model…'); modelOther.classList.remove('hidden'); }
-    else { makeOther.value = ''; syncModels(makeSel.value); }
+    if (other) { fillSelect(modelSel, [], 'Model…'); modelOther.classList.remove('hidden'); syncTrims('', ''); }
+    else { makeOther.value = ''; syncModels(makeSel.value); syncTrims(makeSel.value, ''); }
   });
   modelSel.addEventListener('change', () => {
     const other = modelSel.value === 'Other';
     modelOther.classList.toggle('hidden', !other);
     if (!other) modelOther.value = '';
+    syncTrims(makeSel.value === 'Other' ? '' : makeSel.value, modelSel.value);
   });
   form._setEngine = setEngine;
   form._setVehicle = (car) => {
@@ -155,6 +580,7 @@ function setupCarForm(form) {
     else if (car.make) { makeSel.value = 'Other'; makeOther.classList.remove('hidden'); makeOther.value = car.make; }
     else makeSel.value = '';
     syncModels(CAR_MAKES[car.make] ? car.make : '', car.model || '');
+    syncTrims(CAR_MAKES[car.make] ? car.make : '', car.model || '', car.trim || '');
     yearSel.value = car.year ? String(car.year) : '';
     if (car.engine_type !== undefined) setEngine(car.engine_type || '');
     if (inductionSel) inductionSel.value = (car.induction && INDUCTION_TYPES.includes(car.induction)) ? car.induction : '';
@@ -166,9 +592,12 @@ function setupCarForm(form) {
       ? (engineSel.value === 'Other' ? (engineOther.value || '').trim() : (engineSel.value || null))
       : null;
     const induction = inductionSel ? (inductionSel.value || null) : null;
+    const trim = trimSel
+      ? (trimSel.value === 'Other' ? (trimOther.value || '').trim() : (trimSel.value || null))
+      : null;
     const psRaw = (form.elements.power_ps ? form.elements.power_ps.value : '').trim();
     const power_ps = psRaw ? Number(psRaw) : null;
-    return { make, model, year: yearSel.value ? Number(yearSel.value) : null, engine_type, induction, power_ps };
+    return { make, model, year: yearSel.value ? Number(yearSel.value) : null, trim, engine_type, induction, power_ps };
   };
 }
 
@@ -935,7 +1364,7 @@ $('#add-car-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const body = Object.fromEntries(f.entries());
-  delete body.make_other; delete body.model_other; delete body.engine_other;
+  delete body.make_other; delete body.model_other; delete body.engine_other; delete body.trim_other;
   Object.assign(body, e.target._vehicleBody());
   try {
     const car = await api('/api/cars', 'POST', body);
@@ -950,7 +1379,7 @@ $('#edit-car').onclick = () => {
   const f = $('#edit-car-form');
   f.classList.toggle('hidden');
   f._setVehicle(car);
-  for (const k of ['trim', 'power_ps', 'registration', 'colour', 'notes']) {
+  for (const k of ['power_ps', 'registration', 'colour', 'notes']) {
     f.elements[k].value = car[k] ?? '';
   }
 };
@@ -958,7 +1387,7 @@ $('#edit-car-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const body = Object.fromEntries(f.entries());
-  delete body.make_other; delete body.model_other; delete body.engine_other;
+  delete body.make_other; delete body.model_other; delete body.engine_other; delete body.trim_other;
   Object.assign(body, e.target._vehicleBody());
   try {
     await api('/api/cars/' + selectedCarId, 'PATCH', body);

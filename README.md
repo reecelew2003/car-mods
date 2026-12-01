@@ -273,13 +273,20 @@ vehicle, and it never scrapes a reg-check website.
   it in the admin panel — see "Feedback" above.
 - **Garage:** add multiple cars (make, model, year, trim/spec, engine type,
   turbo / induction, power (PS), registration, colour, notes), switch between them, edit and delete.
-  Make, model, year, engine type and turbo / induction are dropdowns: pick one of 48 makes
+  Make, model, trim / spec, year, engine type and turbo / induction are dropdowns: pick one of 48 makes
   (392 models in total, covering the UK/European market from Abarth to Volvo),
-  then a model for that make, then a year (1990 to the current year),
+  then a model for that make, then a trim / spec for that model — real trim levels
+  where known (e.g. a Ford Fiesta offers Studio, Zetec, Titanium, ST-Line, ST-1/2/3
+  and Vignale; a VW Golf offers S, Match, R-Line, GTI, GTD and R), 392 models
+  covered with 1,543 trim entries in total, a generic list (S, SE, Sport, GT…)
+  for anything else, and an "Other…" option to type your own trim. Trims vary by
+  year and generation, so the list is a helpful shortlist, not an exact per-year
+  list — and DVLA does not return trim, so it is always picked by hand after a
+  registration lookup. Then pick a year (1990 to the current year),
   an engine type (size + fuel, e.g. "1.6 Petrol", or "Electric") and
   a turbo / induction option (Naturally aspirated, Turbo, Twin-turbo,
-  Supercharged or Twincharged) — each engine choice with an "Other…"
-  option that lets you type your own make, model or
+  Supercharged or Twincharged) — each choice with an "Other…"
+  option that lets you type your own make, model, trim or
   engine instead (e.g. "1.6 EcoBoost Petrol"). Power is a number
   field — type the engine's PS (e.g. 350), 1–2000, so engines with
   the same size but different outputs are told apart. The parts finder's

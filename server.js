@@ -206,6 +206,7 @@ async function initDb() {
   // user_id NULL, which means they belong to nobody and are never
   // listed for any user — they are invisible, not leaked.
   await pool.query(`
+    ALTER TABLE cars ADD COLUMN IF NOT EXISTS trim TEXT;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS engine_type TEXT;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS induction TEXT;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS power_ps INTEGER;
