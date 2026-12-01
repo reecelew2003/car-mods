@@ -75,9 +75,11 @@
     </div>
     <div id="car-list" class="car-strip"></div>
     <form id="add-car-form" class="form-grid hidden">
-      <input name="make" placeholder="Make (e.g. Volkswagen)" required>
-      <input name="model" placeholder="Model (e.g. Golf GTI)" required>
-      <input name="year" type="number" placeholder="Year" min="1900" max="2100">
+      <select name="make" required></select>
+      <input name="make_other" placeholder="Make (type your own)" class="hidden">
+      <select name="model" required></select>
+      <input name="model_other" placeholder="Model (type your own)" class="hidden">
+      <select name="year"></select>
       <input name="trim" placeholder="Trim / spec (e.g. Mk7.5 GTI)">
       <input name="registration" placeholder="Registration">
       <input name="colour" placeholder="Colour">
@@ -117,9 +119,11 @@
         </div>
       </div>
       <form id="edit-car-form" class="form-grid hidden">
-        <input name="make" placeholder="Make" required>
-        <input name="model" placeholder="Model" required>
-        <input name="year" type="number" placeholder="Year" min="1900" max="2100">
+        <select name="make" required></select>
+        <input name="make_other" placeholder="Make (type your own)" class="hidden">
+        <select name="model" required></select>
+        <input name="model_other" placeholder="Model (type your own)" class="hidden">
+        <select name="year"></select>
         <input name="trim" placeholder="Trim / spec">
         <input name="registration" placeholder="Registration">
         <input name="colour" placeholder="Colour">
@@ -213,10 +217,10 @@
     <!-- Finder -->
     <section id="tab-finder" class="card tabpane hidden">
       <h3>Parts finder</h3>
-      <p class="muted">No listings are stored here — this builds a search on eBay UK and Google Shopping from what you type. Prices come from the seller's own page; nothing here is a quoted price. For wheels, it also links to Wheelbase Alloys — their site search and their fitment guide, so you can find wheels for your car.</p>
+      <p class="muted">No listings are stored here — this builds a search on eBay UK and Google Shopping from what you type. Prices come from the seller's own page; nothing here is a quoted price. For wheels, it shows real Wheelbase Alloys listings inside the app — with an "Add to parts" button — plus Wheelbase's site search and fitment guide, so you can find wheels for your car.</p>
       <div class="form-grid">
         <input id="finder-part" placeholder="Part name (e.g. coilovers)">
-        <input id="finder-car-text" placeholder="Car (optional, e.g. Golf GTI Mk7)">
+        <select id="finder-car-select" aria-label="Car"></select>
         <button id="finder-by-part" class="btn primary">Search by part</button>
       </div>
       <h4>Or browse by car</h4>

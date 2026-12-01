@@ -29,19 +29,34 @@ Car Mods app, rebuilt as standalone deployable code.
   eBay UK search and a Google Shopping search from what the visitor
   types. Prices come from the seller's own page; nothing here is a
   quoted price.
-- **Wheelbase Alloys for wheels.** When a finder search is about
-  wheels (the "wheels" category chip, or a part name containing
-  wheel / wheels / alloy / alloys / rim / rims), it also shows
-  Wheelbase Alloys (wheelbasealloys.com) links: a Wheelbase site
-  search for that query
-  (`https://www.wheelbasealloys.com/search?q=<query>`, verified
-  1 Dec 2026 — it returns Wheelbase's search page) and Wheelbase's
-  fitment guide
+- **Wheelbase Alloys for wheels — listings shown in the app.**
+  When a finder search is about wheels (the "wheels" category chip,
+  or a part name containing wheel / wheels / alloy / alloys / rim /
+  rims), the app fetches real Wheelbase Alloys listings live from
+  Wheelbase's own search API
+  (`POST https://www.wheelbasealloys.com/API/bz`, `{c:"Search",
+  m:"getWheels", criteria:"<keyword>"}`) via
+  `GET /api/finder/wheelbase?q=<query>` on this server, and shows
+  them as cards in the finder: wheel name, size/colour/detail, image
+  when available, price as Wheelbase states it (a set of 4 — shown
+  as e.g. "£695 · set of 4"), and a link to the wheel on
+  wheelbasealloys.com. Each card has an **Add to parts** button that
+  adds that wheel to the selected car's tracker as Watching, with
+  seller "Wheelbase Alloys" and the Wheelbase link in its notes.
+  Wheelbase's keyword search matches wheel brand / model names
+  (e.g. "Bola", "Japan Racing", "BBS") — a car name on its own
+  returns nothing, because Wheelbase finds wheels by vehicle
+  fitment, not by car name — so if a query returns nothing, the
+  finder suggests popular wheel brands to try, and still shows the
+  Wheelbase site search and fitment-guide links
   (`https://www.wheelbasealloys.com/alloy-wheels/fitment-guide` —
-  find wheels by vehicle make, model and size). These are links
-  only — no Wheelbase listings, prices, stock, or specific wheel
-  models are shown or invented. Non-wheel searches (e.g. coilovers)
-  do not show Wheelbase links.
+  find wheels by vehicle make, model and size). If Wheelbase cannot
+  be reached or its API changes, the finder falls back to those
+  links. Only listings Wheelbase actually returns are ever shown —
+  no listings, prices, stock, or specific wheel models are invented.
+  Results are cached server-side for 10 minutes per query.
+  Non-wheel searches (e.g. coilovers) do not show Wheelbase
+  listings or links.
 - **Admin panel — visitor tracking.** Every page load is counted
   server-side in a `visits` table: when it happened, which page path
   was loaded (`/`, `/admin`, `/share/<token>`, …), and a visitor
@@ -78,7 +93,11 @@ Car Mods app, rebuilt as standalone deployable code.
 ## Features
 
 - **Garage:** add multiple cars (make, model, year, trim/spec, registration,
-  colour, notes), switch between them, edit and delete.
+  colour, notes), switch between them, edit and delete. Make, model and
+  year are dropdowns: pick a common make, then a model for that make,
+  then a year (1990 to the current year) — each with an "Other…" option
+  that lets you type your own make or model instead. The parts finder's
+  by-car picker is a dropdown of your garage cars too.
 - **Spec plate per car:** live totals — spent so far, parts fitted, planned
   estimate, next mod up.
 - **Parts tracker per car:** name, category, price, seller, order ref,
@@ -116,6 +135,8 @@ Car Mods app, rebuilt as standalone deployable code.
   `POST /api/cars/:id/regenerate-share`,
   `GET /api/share/:token` (public, read-only),
   `GET /api/admin/stats` (admin only — 403 for everyone else),
+  `GET /api/finder/wheelbase?q=<query>` (signed in only — live
+  Wheelbase Alloys listings for wheel searches, see above),
   `GET/POST /api/cars/:carId/parts`, `PATCH/DELETE /api/parts/:id`,
   `GET/POST /api/cars/:carId/plans`, `PATCH/DELETE /api/plans/:id`,
   `GET /api/health`. Every owner endpoint returns 401 when signed out.
@@ -211,9 +232,11 @@ You need a Railway account and a GitHub account.
 - **Shared links are unguessable, not password-protected.** Anyone who
   has a share link can view that car. If a link leaks, turn sharing off
   or regenerate it.
-- **Parts finder is links, not live listings.** There is no listings server
-  or price feed; it links out to eBay UK / Google Shopping searches,
-  plus Wheelbase Alloys links for wheel searches only.
+- **Parts finder is mostly links, not live listings.** It links out to
+  eBay UK / Google Shopping searches. The exception is Wheelbase
+  Alloys for wheel searches, where real listings are fetched live
+  from Wheelbase (see above) — if Wheelbase blocks the fetch or
+  changes its API, those listings fall back to a link.
 - **No backups configured.** Railway Postgres can be backed up from the
   dashboard; set that up if the data matters to you.
 - **Single database, single region.** Fine for a small app; not

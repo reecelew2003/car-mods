@@ -6,6 +6,71 @@ const STATUSES = ['watching', 'wanted', 'ordered', 'delivered', 'fitted'];
 const PLAN_STATUSES = ['Idea', 'Researching', 'Ready to buy', 'In progress', 'Done'];
 const FINDER_CATEGORIES = ['coilovers', 'exhaust', 'brakes', 'wheels', 'induction kit', 'intercooler', 'remap', 'lowering springs', 'body kit'];
 
+// ---- Vehicle dropdowns (Add / Edit Car) ---------------------------------
+// Common makes with common models for each. "Other" lets the user type
+// their own make/model instead — nothing here invents an obscure model.
+const CAR_MAKES = {
+  'Audi': ['A1', 'A3', 'A4', 'A5', 'A6', 'Q2', 'Q3', 'Q5', 'S3', 'RS3', 'TT'],
+  'BMW': ['1 Series', '2 Series', '3 Series', '4 Series', '5 Series', 'M2', 'M3', 'M4', 'X1', 'X3', 'X5'],
+  'Ford': ['Fiesta', 'Focus', 'Mustang', 'Puma', 'Kuga', 'Mondeo', 'Transit'],
+  'Honda': ['Civic', 'Jazz', 'HR-V', 'CR-V', 'Type R'],
+  'Hyundai': ['i10', 'i20', 'i30', 'Kona', 'Tucson', 'Ioniq 5'],
+  'Kia': ['Ceed', 'Sportage', 'Stonic', 'EV6'],
+  'Mercedes-Benz': ['A-Class', 'C-Class', 'E-Class', 'CLA', 'GLA', 'GLC', 'AMG GT'],
+  'Nissan': ['Micra', 'Juke', 'Qashqai', 'Leaf', 'GT-R'],
+  'Peugeot': ['208', '308', '2008', '3008'],
+  'Renault': ['Clio', 'Megane', 'Captur', 'Zoe'],
+  'Seat': ['Ibiza', 'Leon', 'Ateca', 'Arona'],
+  'Skoda': ['Fabia', 'Octavia', 'Superb', 'Kamiq', 'Karoq', 'Kodiaq'],
+  'Toyota': ['Yaris', 'Corolla', 'C-HR', 'RAV4', 'GR86', 'GR Yaris', 'Supra'],
+  'Vauxhall': ['Corsa', 'Astra', 'Mokka', 'Grandland', 'Insignia'],
+  'Volkswagen': ['Golf', 'Polo', 'Passat', 'Tiguan', 'T-Roc', 'Up!', 'ID.3'],
+  'Volvo': ['XC40', 'XC60', 'V40', 'S60'],
+};
+const CURRENT_YEAR = new Date().getFullYear();
+function fillSelect(sel, options, placeholder, allowOther = true) {
+  sel.innerHTML = (placeholder ? `<option value="">${esc(placeholder)}</option>` : '') +
+    options.map((o) => `<option>${esc(o)}</option>`).join('') +
+    (allowOther ? '<option value="Other">Other…</option>' : '');
+}
+function setupCarForm(form) {
+  const makeSel = form.elements.make, modelSel = form.elements.model, yearSel = form.elements.year;
+  const makeOther = form.querySelector('[name="make_other"]');
+  const modelOther = form.querySelector('[name="model_other"]');
+  fillSelect(makeSel, Object.keys(CAR_MAKES), 'Make…');
+  fillSelect(yearSel, Array.from({ length: CURRENT_YEAR - 1989 }, (_, i) => String(CURRENT_YEAR - i)), 'Year…', false);
+  const syncModels = (make, keepModel) => {
+    const models = CAR_MAKES[make] || [];
+    fillSelect(modelSel, models, 'Model…');
+    if (keepModel && models.includes(keepModel)) modelSel.value = keepModel;
+    else if (keepModel) { modelSel.value = 'Other'; modelOther.classList.remove('hidden'); modelOther.value = keepModel; }
+    else modelOther.classList.add('hidden');
+  };
+  makeSel.addEventListener('change', () => {
+    const other = makeSel.value === 'Other';
+    makeOther.classList.toggle('hidden', !other);
+    if (other) { fillSelect(modelSel, [], 'Model…'); modelOther.classList.remove('hidden'); }
+    else { makeOther.value = ''; syncModels(makeSel.value); }
+  });
+  modelSel.addEventListener('change', () => {
+    const other = modelSel.value === 'Other';
+    modelOther.classList.toggle('hidden', !other);
+    if (!other) modelOther.value = '';
+  });
+  form._setVehicle = (car) => {
+    if (CAR_MAKES[car.make]) { makeSel.value = car.make; makeOther.classList.add('hidden'); }
+    else if (car.make) { makeSel.value = 'Other'; makeOther.classList.remove('hidden'); makeOther.value = car.make; }
+    else makeSel.value = '';
+    syncModels(CAR_MAKES[car.make] ? car.make : '', car.model || '');
+    yearSel.value = car.year ? String(car.year) : '';
+  };
+  form._vehicleBody = () => {
+    const make = makeSel.value === 'Other' ? (makeOther.value || '').trim() : makeSel.value;
+    const model = modelSel.value === 'Other' ? (modelOther.value || '').trim() : modelSel.value;
+    return { make, model, year: yearSel.value ? Number(yearSel.value) : null };
+  };
+}
+
 let cars = [], parts = [], plans = [], selectedCarId = null;
 let currentUser = null;
 let authMode = 'login'; // 'login' | 'signup'
@@ -299,19 +364,102 @@ function finderLinks(query) {
   }
   return links;
 }
+// ---- Wheelbase Alloys, shown inside the app ---------------------------
+// For wheel searches the server fetches real Wheelbase listings from
+// Wheelbase's own search API (/api/finder/wheelbase) and renders them
+// here as cards. Each card has an "Add to parts" button that adds that
+// wheel to the selected car's tracker as Watching, with its Wheelbase
+// price, seller "Wheelbase Alloys" and source link. If Wheelbase can't
+// be reached or returns nothing, the Wheelbase search link below is
+// the fallback — listings are never invented.
+let wheelbaseResults = [];
+async function showWheelbase(query) {
+  const box = $('#wheelbase-results');
+  if (!box) return;
+  box.innerHTML = '<p class="muted">Loading Wheelbase alloys…</p>';
+  try {
+    const data = await api('/api/finder/wheelbase?q=' + encodeURIComponent(query));
+    wheelbaseResults = data.listings || [];
+    if (!wheelbaseResults.length) {
+      box.innerHTML = `<p class="muted">${esc(data.error || data.message || 'No Wheelbase alloys found for that search.')}</p>` +
+        (data.suggestions ? `<p class="muted">Try a wheel brand:</p><div class="chips">` +
+          data.suggestions.map((s) => `<button class="chip" data-brand="${esc(s)}">${esc(s)}</button>`).join('') + '</div>' : '');
+      box.querySelectorAll('[data-brand]').forEach((b) => {
+        b.onclick = () => {
+          $('#finder-part').value = b.dataset.brand + ' wheels';
+          showFinderResults('Search: ' + b.dataset.brand + ' wheels', [b.dataset.brand + ' wheels']);
+        };
+      });
+      return;
+    }
+    box.innerHTML = `<h4>Wheelbase Alloys — ${wheelbaseResults.length} shown${data.total > wheelbaseResults.length ? ' of ' + data.total : ''} (live from Wheelbase)</h4>` +
+      wheelbaseResults.map((w, i) => `
+      <div class="wb-card">
+        ${w.image_url ? `<img class="wb-img" src="${esc(w.image_url)}" alt="" loading="lazy">` : ''}
+        <div class="wb-body">
+          <div class="row between"><h4>${esc(w.name)}</h4><span>${esc(w.price_label || '—')}</span></div>
+          <div class="meta">${esc(w.detail)}</div>
+          <div class="row">
+            <a class="btn small" href="${esc(w.url)}" target="_blank" rel="noopener">View on Wheelbase</a>
+            <button class="btn small primary" data-wb-add="${i}">+ Add to parts</button>
+          </div>
+        </div>
+      </div>`).join('');
+    box.querySelectorAll('[data-wb-add]').forEach((b) => {
+      b.onclick = () => addWheelbaseToParts(Number(b.dataset.wbAdd), b);
+    });
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Wheelbase could not be reached just now — use the Wheelbase search link below instead.</p>`;
+  }
+}
+async function addWheelbaseToParts(index, btn) {
+  const w = wheelbaseResults[index];
+  if (!w) return;
+  if (!selectedCarId) { alert('Add or pick a car in your garage first.'); return; }
+  btn.disabled = true;
+  btn.textContent = 'Adding…';
+  try {
+    await api(`/api/cars/${selectedCarId}/parts`, 'POST', {
+      name: w.name,
+      category: 'Wheels & tyres',
+      price_pence: w.price_pence,
+      seller: 'Wheelbase Alloys',
+      status: 'watching',
+      notes: 'From Wheelbase Alloys — ' + w.url + (w.detail ? ' · ' + w.detail : ''),
+    });
+    btn.textContent = 'Added ✓';
+    await loadSelected();
+    document.querySelector('[data-tab="parts"]').click();
+  } catch (e) {
+    alert(e.message);
+    btn.disabled = false;
+    btn.textContent = '+ Add to parts';
+  }
+}
 function showFinderResults(title, queries) {
-  $('#finder-results').innerHTML = `<h4>${esc(title)}</h4>` + queries.map((query) => `
-    <p><strong>${esc(query)}</strong></p>` + finderLinks(query).map((l) =>
-      `<a class="finder-link" href="${l.url}" target="_blank" rel="noopener"><strong>${esc(l.label)}</strong><br><span class="muted">${esc(l.note)}</span></a>`).join('')).join('');
+  const query = queries[0] || '';
+  const wheel = isWheelQuery(query);
+  $('#finder-results').innerHTML = `<h4>${esc(title)}</h4>` + queries.map((q) => `
+    <p><strong>${esc(q)}</strong></p>` + finderLinks(q).map((l) =>
+      `<a class="finder-link" href="${l.url}" target="_blank" rel="noopener"><strong>${esc(l.label)}</strong><br><span class="muted">${esc(l.note)}</span></a>`).join('')).join('') +
+    (wheel ? '<div id="wheelbase-results"></div>' : '');
+  if (wheel) showWheelbase(query);
 }
 function renderFinderChips() {
   const car = cars.find((c) => c.id === selectedCarId);
   const carText = car ? [car.year, car.make, car.model].filter(Boolean).join(' ') : '';
-  $('#finder-car-text').value = carText;
+  // Pick-a-car dropdown for the finder (garage cars, not free text).
+  const sel = $('#finder-car-select');
+  sel.innerHTML = '<option value="">Any car</option>' +
+    cars.map((c) => `<option value="${esc([c.year, c.make, c.model].filter(Boolean).join(' '))}">${esc([c.year, c.make, c.model].filter(Boolean).join(' '))}</option>`).join('');
+  sel.value = carText;
   $('#finder-chips').innerHTML = FINDER_CATEGORIES.map((cat) =>
     `<button class="chip" data-cat="${esc(cat)}">${esc(cat)}</button>`).join('');
   document.querySelectorAll('#finder-chips .chip').forEach((b) => {
-    b.onclick = () => showFinderResults('Browse: ' + carText + ' — ' + b.dataset.cat, [carText + ' ' + b.dataset.cat]);
+    b.onclick = () => {
+      const chosen = $('#finder-car-select').value;
+      showFinderResults('Browse: ' + (chosen || 'any car') + ' — ' + b.dataset.cat, [chosen ? chosen + ' ' + b.dataset.cat : b.dataset.cat]);
+    };
   });
 }
 
@@ -413,12 +561,17 @@ document.querySelectorAll('.tab').forEach((t) => {
   };
 });
 
+setupCarForm($('#add-car-form'));
+setupCarForm($('#edit-car-form'));
 $('#show-add-car').onclick = () => $('#add-car-form').classList.toggle('hidden');
 $('#add-car-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
+  const body = Object.fromEntries(f.entries());
+  delete body.make_other; delete body.model_other;
+  Object.assign(body, e.target._vehicleBody());
   try {
-    const car = await api('/api/cars', 'POST', Object.fromEntries(f.entries()));
+    const car = await api('/api/cars', 'POST', body);
     selectedCarId = car.id;
     e.target.reset(); e.target.classList.add('hidden');
     loadCars();
@@ -429,15 +582,19 @@ $('#edit-car').onclick = () => {
   const car = cars.find((c) => c.id === selectedCarId);
   const f = $('#edit-car-form');
   f.classList.toggle('hidden');
-  for (const k of ['make', 'model', 'year', 'trim', 'registration', 'colour', 'notes']) {
+  f._setVehicle(car);
+  for (const k of ['trim', 'registration', 'colour', 'notes']) {
     f.elements[k].value = car[k] ?? '';
   }
 };
 $('#edit-car-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
+  const body = Object.fromEntries(f.entries());
+  delete body.make_other; delete body.model_other;
+  Object.assign(body, e.target._vehicleBody());
   try {
-    await api('/api/cars/' + selectedCarId, 'PATCH', Object.fromEntries(f.entries()));
+    await api('/api/cars/' + selectedCarId, 'PATCH', body);
     e.target.classList.add('hidden');
     loadCars();
   } catch (err) { alert(err.message); }
@@ -483,7 +640,7 @@ $('#add-plan-form').addEventListener('submit', async (e) => {
 
 $('#finder-by-part').onclick = () => {
   const part = $('#finder-part').value.trim();
-  const carText = $('#finder-car-text').value.trim();
+  const carText = ($('#finder-car-select').value || '').trim();
   if (!part) { alert('Type a part name first.'); return; }
   showFinderResults('Search: ' + part, [carText ? carText + ' ' + part : part]);
 };

@@ -18,6 +18,11 @@
 // never shown to any other user. No data, parts, prices or orders from
 // any private app are included anywhere in this code.
 //
+// Wheelbase finder: GET /api/finder/wheelbase fetches real Wheelbase
+// Alloys listings live from Wheelbase's own search API and returns
+// them (name, price as stated, image, product URL) — never invented.
+// See the endpoint below for the details and the fallback behaviour.
+//
 // Visitor tracking + admin panel: every page load is logged server-side
 // in a `visits` table (timestamp, page path, and a sha256 hash of the
 // visitor's IP + user-agent — raw IPs are never stored). The first user
@@ -332,6 +337,139 @@ async function ownCarForPlan(userId, planId) {
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, db: !!pool, signedIn: !!req.user });
 });
+
+// ---- Wheelbase Alloys finder (signed-in users only) ----------------------
+// Wheelbase's search page is an Angular app: the real listings come from
+// its own JSON API, POST https://www.wheelbasealloys.com/API/bz with
+// {c:"Search", m:"getWheels", criteria:"<keyword>"}. That search matches
+// wheel brand / model keywords (e.g. "Bola", "Japan Racing", "BBS") —
+// a car name on its own ("Ford Fiesta alloy wheels") returns nothing,
+// because Wheelbase finds wheels by vehicle fitment, not by car name.
+// So this endpoint tries the query as-is, then any known wheel-brand
+// keyword found in it. Only listings Wheelbase actually returns are
+// shown, with the price only as Wheelbase states it (PriceIncVat — the
+// price for a set of 4 wheels, as shown on Wheelbase product pages).
+// If Wheelbase cannot be reached, returns no results, or its API
+// changes shape, the endpoint returns listings: [] with an error /
+// message and the frontend falls back to the Wheelbase search link.
+// Nothing is ever invented here. Results are cached in memory for
+// 10 minutes per query so repeat searches are fast and do not hammer
+// Wheelbase.
+const WHEELBASE_API = 'https://www.wheelbasealloys.com/API/bz';
+const WHEELBASE_BASE = 'https://www.wheelbasealloys.com';
+const WHEELBASE_BRANDS = [
+  'Bola', 'Japan Racing', 'BBS', 'OZ', 'MSW', 'Rotiform', 'Sparco',
+  'Enkei', 'Rays', 'Work', '3SDM', 'Rota', 'Wolfrace', 'Calibre',
+  'Romac', 'Lenso', 'Dotz', 'Alutec', 'Dezent', 'Rial', 'ATS',
+  'Borbet', 'Fondmetal', 'Fox', 'Inovit', 'Axe', 'BK Racing',
+  'Keskin', 'Momo', 'OZ Racing', 'Team Dynamics',
+];
+const wheelbaseCache = new Map(); // query -> { at, result }
+
+async function fetchWheelbase(criteria) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(WHEELBASE_API, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Car Mods finder; +https://github.com/reecelew2003/car-mods)',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ c: 'Search', m: 'getWheels', criteria }),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error('Wheelbase returned HTTP ' + res.status);
+    const data = await res.json();
+    if (!data || !Array.isArray(data.Products)) throw new Error('Wheelbase returned an unexpected response');
+    return data.Products;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function mapWheelbaseProduct(p) {
+  const attrs = p.attributes || {};
+  const price = p.PriceIncVat != null ? Number(p.PriceIncVat) : null;
+  const permalink = p.Permalink ? String(p.Permalink) : null;
+  const name = p.ProductName || p.Name || [attrs.wheelBrand, attrs.wheelModel].filter(Boolean).join(' ');
+  if (!name) return null;
+  return {
+    name,
+    detail: attrs.description || '',
+    brand: attrs.wheelBrand || '',
+    model: attrs.wheelModel || '',
+    colour: attrs.wheelColour || '',
+    size_inch: attrs.wheelSize != null ? Number(attrs.wheelSize) : null,
+    width: attrs.wheelWidth || '',
+    price_pence: price != null && Number.isFinite(price) ? Math.round(price * 100) : null,
+    price_label: price != null && Number.isFinite(price) ? '£' + price.toFixed(2).replace(/\.00$/, '') + ' · set of 4' : null,
+    url: permalink ? `${WHEELBASE_BASE}/alloy-wheels/${permalink}` : `${WHEELBASE_BASE}/search?q=${encodeURIComponent(name)}`,
+    image_url: attrs.wheelPhoto1 || null,
+    seller: 'Wheelbase Alloys',
+  };
+}
+
+app.get('/api/finder/wheelbase', requireAuth, asyncHandler(async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 200);
+  if (!q) return res.status(400).json({ error: 'Add a search term first.' });
+  const cacheKey = q.toLowerCase();
+  const cached = wheelbaseCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+    return res.json({ ...cached.result, cached: true });
+  }
+  const searched = [];
+  let products = [];
+  try {
+    searched.push(q);
+    products = await fetchWheelbase(q);
+    if (!products.length) {
+      // Wheelbase keyword search matches wheel brands/models, not car
+      // names — retry with any known brand mentioned in the query.
+      const lower = q.toLowerCase();
+      const brands = WHEELBASE_BRANDS.filter((b) => lower.includes(b.toLowerCase()));
+      for (const brand of brands) {
+        if (brand.toLowerCase() === q.toLowerCase()) break;
+        searched.push(brand);
+        products = await fetchWheelbase(brand);
+        if (products.length) break;
+      }
+    }
+  } catch (e) {
+    console.error('Wheelbase fetch failed:', e.message);
+    const result = {
+      listings: [], total: 0, searched_terms: searched,
+      error: 'Wheelbase could not be reached just now — use the Wheelbase search link below instead.',
+      fallback_url: `${WHEELBASE_BASE}/search?q=${encodeURIComponent(q)}`,
+      suggestions: WHEELBASE_BRANDS.slice(0, 8),
+    };
+    wheelbaseCache.set(cacheKey, { at: Date.now(), result });
+    if (wheelbaseCache.size > 50) wheelbaseCache.delete(wheelbaseCache.keys().next().value);
+    return res.json(result);
+  }
+  const seen = new Set();
+  const listings = [];
+  for (const p of products) {
+    const item = mapWheelbaseProduct(p);
+    if (!item || seen.has(item.url)) continue;
+    seen.add(item.url);
+    listings.push(item);
+    if (listings.length >= 12) break;
+  }
+  const result = {
+    listings,
+    total: products.length,
+    searched_terms: searched,
+    message: listings.length ? null
+      : 'No Wheelbase alloys matched that search. Wheelbase search works by wheel brand or model — try a brand like Bola, Japan Racing or BBS, or use the Wheelbase fitment guide link.',
+    fallback_url: `${WHEELBASE_BASE}/search?q=${encodeURIComponent(q)}`,
+    suggestions: WHEELBASE_BRANDS.slice(0, 8),
+  };
+  wheelbaseCache.set(cacheKey, { at: Date.now(), result });
+  if (wheelbaseCache.size > 50) wheelbaseCache.delete(wheelbaseCache.keys().next().value);
+  res.json(result);
+}));
 
 // ---- Auth ---------------------------------------------------------------
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
