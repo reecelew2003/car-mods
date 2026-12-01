@@ -105,7 +105,7 @@ Car Mods app, rebuilt as standalone deployable code.
   fallback. The endpoint is `GET /api/finder/wheelbase-fitment?carId=<id>&size=<inch>`
   (signed in only, your own car only; results cached 10 minutes).
 - **Similar cars for sale — eBay, Facebook Marketplace, AutoTrader.**
-  On each car there is a **Similar cars** tab. It builds a search on
+  On each car there is a **Similar cars** section (pick it from the Section dropdown). It builds a search on
   each site from that car's own specs — make + model + trim where
   known, year ± 2 years where the year is known — and shows them as
   labelled links, opening in a new tab. Prices, mileage, location and
@@ -127,7 +127,7 @@ Car Mods app, rebuilt as standalone deployable code.
   "Registration lookup" below for how to get a key.
 - **Engine type, turbo options and power (PS) filter searches.** When a car has an engine type set,
   part-finder searches for that car include it (e.g. "2014 Ford Fiesta
-  ST 1.6 Turbo Petrol 350 PS coilovers"), and the Similar cars tab includes it in
+  ST 1.6 Turbo Petrol 350 PS coilovers"), and the Similar cars section includes it in
   its eBay and Facebook Marketplace searches, so results are filtered
   to that exact engine instead of the model in general. The engine is
   recorded as size + fuel (e.g. "1.6 Petrol") plus a separate
@@ -204,7 +204,7 @@ Car Mods app, rebuilt as standalone deployable code.
 
 ## Similar cars for sale
 
-On a car's page, the **Similar cars** tab finds cars like it for sale.
+On a car's page, the **Similar cars** section finds cars like it for sale.
 It uses the car's own specs — make, model, trim, engine type and year — and builds
 a search on each of three sites (the engine type is included in the
 eBay and Facebook Marketplace search text; AutoTrader's search URL has
@@ -233,7 +233,7 @@ a car with no make/model returns a message saying to add those first).
 
 ## Maintenance — oil changes, services and MOTs
 
-On a car's page, the **Maintenance** tab tracks upkeep for that car:
+On a car's page, the **Maintenance** section (pick it from the Section dropdown) tracks upkeep for that car:
 oil changes, interim / full services, MOTs, brake work, coolant and
 anything else.
 
@@ -244,7 +244,7 @@ anything else.
   "Other" box to type your own), oil filter (brand / part number),
   parts used, cost (optional), garage / supplier (optional), notes
   (optional), and next due date and next due mileage (both optional).
-- **Highlight:** the tab highlights the latest oil change (date,
+- **Highlight:** the section highlights the latest oil change (date,
   mileage, oil grade, filter) and the next due date / mileage from
   the newest record that has one set, so the next service is visible
   at a glance. Records are listed newest first, and can be edited or
@@ -259,7 +259,7 @@ anything else.
 
 ## Service kit finder
 
-At the bottom of the **Maintenance** tab, **Find service kits**
+At the bottom of the **Maintenance** section, **Find service kits**
 searches for service kits (oil + oil filter + air filter + fuel
 filter, etc.) for that exact car — the search text is built from the
 car's own specs (year, make, model, trim, engine type and PS, e.g.
@@ -374,9 +374,10 @@ vehicle, and it never scrapes a reg-check website.
   field — type the engine's PS (e.g. 350), 1–2000, so engines with
   the same size but different outputs are told apart. The parts finder's
   by-car picker is a dropdown of your garage cars too.
+- **Car sections in one dropdown:** each car has five sections — Parts tracker, Mod plans, Maintenance, Parts finder and Similar cars — picked from a single **Section** dropdown above them, instead of a tab bar. Picking a section shows it and hides the others; Parts is shown by default.
 - **Spec plate per car:** live totals — spent so far, parts fitted, planned
   estimate, next mod up.
-- **Similar cars for sale:** a tab on each car that links out to
+- **Similar cars for sale:** a section on each car, picked from the Section dropdown, that links out to
   eBay, Facebook Marketplace and AutoTrader searches for cars with
   similar specs (same make/model, similar year, similar trim) — see
   "Similar cars for sale" above. Link-outs only; no listings are
@@ -561,10 +562,10 @@ You need a Railway account and a GitHub account.
   those always need picking by hand. See "Registration lookup".
 - **Similar cars are link-outs, not live listings.** eBay, Facebook
   Marketplace and AutoTrader have no open public listings API, so the
-  Similar cars tab shows search links built from the car's specs
+  Similar cars section shows search links built from the car's specs
   (make/model/trim, year ± 2 years) instead of listings in the app.
   Facebook Marketplace also needs a signed-in Facebook account to
-  browse. If a car has no make/model, the tab says to add those first.
+  browse. If a car has no make/model, the section says to add those first.
 - **Parts finder is mostly links, not live listings.** It links out to
   eBay UK / Google Shopping searches. The exception is Wheelbase
   Alloys for wheel searches, where real listings are fetched live

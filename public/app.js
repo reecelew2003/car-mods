@@ -1255,7 +1255,7 @@ async function addServiceKitToParts(index, btn) {
     });
     btn.textContent = 'Added ✓';
     await loadSelected();
-    document.querySelector('[data-tab="parts"]').click();
+    showCarSection('parts');
   } catch (e) {
     alert(e.message);
     btn.disabled = false;
@@ -1426,7 +1426,7 @@ async function addWheelbaseToParts(index, btn, source) {
     });
     btn.textContent = 'Added ✓';
     await loadSelected();
-    document.querySelector('[data-tab="parts"]').click();
+    showCarSection('parts');
   } catch (e) {
     alert(e.message);
     btn.disabled = false;
@@ -1479,7 +1479,8 @@ function renderFinderChips() {
 // who opens the URL directly sees the 403 message here instead of stats.
 // The panel has two tabs: Visitors (stats) and Feedback (submitted
 // feedback). They use their own admin-tab/admin-tabpane classes so the
-// garage's tab wiring (which targets .tab/.tabpane) never touches them.
+// garage's section wiring (which targets #car-section-select/.tabpane)
+// never touches them.
 function showAdminTab(name) {
   document.querySelectorAll('.admin-tab').forEach((x) => x.classList.toggle('active', x.dataset.adminTab === name));
   document.querySelectorAll('.admin-tabpane').forEach((p) => p.classList.add('hidden'));
@@ -1622,15 +1623,24 @@ async function loadShare(token) {
   }
 }
 
-// ---- Wiring ---------------------------------------------------------------
-document.querySelectorAll('.tab').forEach((t) => {
-  t.onclick = () => {
-    document.querySelectorAll('.tab').forEach((x) => x.classList.remove('active'));
-    t.classList.add('active');
-    document.querySelectorAll('.tabpane').forEach((p) => p.classList.add('hidden'));
-    $('#tab-' + t.dataset.tab).classList.remove('hidden');
-  };
-});
+// ---- Car sections (dropdown) ------------------------------------------------
+// The per-car sections (Parts tracker, Mod plans, Maintenance, Parts
+// finder, Similar cars) are picked from one dropdown, not a tab bar.
+// Selecting an option shows that section and hides the others. All
+// section data is loaded when the car is picked (loadSelected), so
+// switching sections is just a visibility change — nothing re-fetches.
+// Default section is Parts, matching the initial HTML state.
+const CAR_SECTIONS = ['parts', 'plans', 'maintenance', 'finder', 'similar'];
+function showCarSection(name) {
+  if (!CAR_SECTIONS.includes(name)) name = 'parts';
+  const select = $('#car-section-select');
+  if (select) select.value = name;
+  document.querySelectorAll('.tabpane').forEach((p) => p.classList.add('hidden'));
+  const pane = $('#tab-' + name);
+  if (pane) pane.classList.remove('hidden');
+}
+const carSectionSelect = $('#car-section-select');
+if (carSectionSelect) carSectionSelect.addEventListener('change', () => showCarSection(carSectionSelect.value));
 
 setupCarForm($('#add-car-form'));
 setupCarForm($('#edit-car-form'));

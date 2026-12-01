@@ -134,15 +134,12 @@ input:focus, select:focus, textarea:focus {
 .total-num { display:block; font-size:22px; font-weight:800; }
 .total-label { font-size:12px; color:var(--muted); }
 .tabs { display:flex; gap:8px; margin-top:16px; }
-.tab {
-  flex:1; background:var(--card); color:var(--text); border:1px solid var(--border);
-  border-radius:12px; padding:10px; cursor:pointer; font-size:15px;
-}
-.tab:hover { border-color:var(--violet); }
-.tab.active {
-  background:var(--grad); color:#fff; font-weight:700; border-color:transparent;
-  box-shadow:0 6px 18px rgba(255,122,24,.35);
-}
+/* Car-section picker: one dropdown instead of a tab bar. Styled like
+   the rest of the site (dark, accent border) and full-width on mobile. */
+.section-picker { display:flex; gap:10px; align-items:center; margin-top:16px; }
+.section-picker label { font-weight:700; white-space:nowrap; }
+.section-picker select { flex:1; font-weight:600; cursor:pointer; border-color:var(--accent); }
+@media (max-width:640px) { .section-picker { flex-direction:column; align-items:stretch; gap:6px; } }
 .filters { margin:12px 0; }
 .filters input, .filters select { width:auto; flex:1; min-width:140px; }
 .part, .plan, .maint {

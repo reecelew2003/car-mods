@@ -203,14 +203,17 @@
       </div>
     </section>
 
-    <!-- Tabs -->
-    <nav class="tabs">
-      <button data-tab="parts" class="tab active">Parts tracker</button>
-      <button data-tab="plans" class="tab">Mod plans</button>
-      <button data-tab="maintenance" class="tab">Maintenance</button>
-      <button data-tab="finder" class="tab">Parts finder</button>
-      <button data-tab="similar" class="tab">Similar cars</button>
-    </nav>
+    <!-- Car sections — one dropdown, not a tab bar -->
+    <div class="section-picker">
+      <label for="car-section-select">Section</label>
+      <select id="car-section-select" aria-label="Car section">
+        <option value="parts" selected>Parts tracker</option>
+        <option value="plans">Mod plans</option>
+        <option value="maintenance">Maintenance</option>
+        <option value="finder">Parts finder</option>
+        <option value="similar">Similar cars</option>
+      </select>
+    </div>
 
     <!-- Parts -->
     <section id="tab-parts" class="card tabpane">
