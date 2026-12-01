@@ -742,6 +742,46 @@ for (const inputId of ['#username-input', '#username-nudge-input']) {
   if (input) input.addEventListener('input', () => { usernameConfirmPending = false; usernameConfirmValue = ''; });
 }
 
+// ---- Top-bar dropdown positioning ---------------------------------------
+// On desktop the Community and account panels are right-anchored to
+// their buttons (CSS: position:absolute; right:0), which is fine there.
+// On a narrow screen the buttons are not near the viewport's right
+// edge, so a right-anchored panel spills off the left — the Following
+// tab was half cut off. On mobile the panels are instead fixed to the
+// viewport (CSS: left:16px; right:16px), and the top is set here when
+// a panel opens, just below its button.
+function dropdownIsMobile() {
+  return typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width: 640px)').matches;
+}
+function positionDropdownBelow(btn, menu) {
+  if (!btn || !menu) return;
+  if (dropdownIsMobile()) {
+    menu.style.top = (btn.getBoundingClientRect().bottom + 8) + 'px';
+  } else {
+    menu.style.top = '';
+  }
+}
+function clearDropdownTop(menu) {
+  if (menu) menu.style.top = '';
+}
+// Keep an open mobile panel under its button if the page scrolls or
+// the viewport changes size; clear the inline top once back on desktop
+// so the absolute desktop anchoring takes over again.
+window.addEventListener('resize', () => {
+  if (!dropdownIsMobile()) {
+    clearDropdownTop($('#community-menu'));
+    clearDropdownTop($('#user-menu'));
+  }
+});
+window.addEventListener('scroll', () => {
+  if (!dropdownIsMobile()) return;
+  const cm = $('#community-menu');
+  if (cm && !cm.classList.contains('hidden')) positionDropdownBelow($('#community-menu-btn'), cm);
+  const um = $('#user-menu');
+  if (um && !um.classList.contains('hidden')) positionDropdownBelow($('#user-menu-btn'), um);
+}, { passive: true });
+
 // ---- Top-bar account hideaway menu --------------------------------------
 // The top bar shows only a small account button (signed-in email). The
 // full email, Admin link (admins only) and Log out live inside a
@@ -752,6 +792,7 @@ function closeUserMenu() {
   const btn = $('#user-menu-btn');
   if (menu) menu.classList.add('hidden');
   if (btn) btn.setAttribute('aria-expanded', 'false');
+  clearDropdownTop(menu);
 }
 function toggleUserMenu() {
   const menu = $('#user-menu');
@@ -761,6 +802,8 @@ function toggleUserMenu() {
   if (opening) closeCommunityMenu();
   menu.classList.toggle('hidden', !opening);
   btn.setAttribute('aria-expanded', String(opening));
+  if (opening) positionDropdownBelow(btn, menu);
+  else clearDropdownTop(menu);
 }
 $('#user-menu-btn').onclick = (e) => {
   e.stopPropagation();
@@ -787,6 +830,7 @@ function closeCommunityMenu() {
   const btn = $('#community-menu-btn');
   if (menu) menu.classList.add('hidden');
   if (btn) btn.setAttribute('aria-expanded', 'false');
+  clearDropdownTop(menu);
 }
 function showCommunityTab(name) {
   const tab = name === 'lookup' ? 'lookup' : 'following';
@@ -807,6 +851,8 @@ function toggleCommunityMenu() {
   if (opening) { closeUserMenu(); showCommunityTab('following'); }
   menu.classList.toggle('hidden', !opening);
   btn.setAttribute('aria-expanded', String(opening));
+  if (opening) positionDropdownBelow(btn, menu);
+  else clearDropdownTop(menu);
 }
 $('#community-menu-btn').onclick = (e) => {
   e.stopPropagation();

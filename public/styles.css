@@ -276,7 +276,14 @@ input:focus, select:focus, textarea:focus {
   box-shadow:0 6px 18px rgba(255,122,24,.35);
 }
 @media (max-width:640px) {
-  .community-menu { width:calc(100vw - 32px); }
+  /* The Community button is not near the viewport's right edge on a
+     narrow screen, so a panel right-anchored to the button spills off
+     the left — the Following tab was half cut off. On mobile the panel
+     is instead fixed to the viewport, 16px in from each side, just
+     below its button (its top is set in JS when it opens). */
+  .community-menu {
+    position:fixed; left:16px; right:16px; width:auto; max-width:none;
+  }
   #user-bar { flex-wrap:wrap; }
 }
 /* Top-bar account hideaway: only a small account button is visible;
@@ -312,6 +319,12 @@ input:focus, select:focus, textarea:focus {
 @media (max-width:640px) {
   #user-menu-btn { max-width:180px; }
   #user-menu-label { max-width:110px; }
+  /* Same overflow as the Community panel: the account button is not
+     near the viewport's right edge on mobile, so fix the menu to the
+     viewport instead of right-anchoring it to the button. */
+  .user-menu {
+    position:fixed; left:16px; right:16px; width:auto; max-width:none; min-width:0;
+  }
 }
 /* Username picker in the account menu + the pick-a-username nudge */
 .profile-box { padding:2px 4px 8px; border-bottom:1px solid var(--border); }
