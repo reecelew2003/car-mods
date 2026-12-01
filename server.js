@@ -161,6 +161,7 @@ async function initDb() {
       model TEXT NOT NULL,
       year INTEGER,
       trim TEXT,
+      engine_type TEXT,
       registration TEXT,
       colour TEXT,
       notes TEXT,
@@ -202,6 +203,7 @@ async function initDb() {
   // user_id NULL, which means they belong to nobody and are never
   // listed for any user — they are invisible, not leaked.
   await pool.query(`
+    ALTER TABLE cars ADD COLUMN IF NOT EXISTS engine_type TEXT;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS share_token TEXT UNIQUE;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT FALSE;
@@ -763,18 +765,21 @@ app.get('/api/similar-cars', dbRequired, requireAuth, asyncHandler(async (req, r
   const make = (car.make || '').trim();
   const model = (car.model || '').trim();
   const trim = (car.trim || '').trim();
+  const engineType = (car.engine_type || '').trim();
   const year = car.year ? Number(car.year) : null;
   if (!make || !model) {
     return res.json({
-      car: { id: car.id, make, model, trim, year },
+      car: { id: car.id, make, model, trim, engine_type: engineType, year },
       query: null,
       links: [],
       message: 'Add a make and model to this car first — similar-car searches need both.',
     });
   }
 
-  // Search text: make + model + trim, e.g. "Volkswagen Golf GTI".
-  const queryParts = [make, model, trim].filter(Boolean);
+  // Search text: make + model + trim + engine type, e.g.
+  // "Volkswagen Golf GTI 2.0 Petrol" — so the searches are filtered to
+  // this car's exact engine, not just its model.
+  const queryParts = [make, model, trim, engineType].filter(Boolean);
   const query = queryParts.join(' ');
   // Year window: ±2 years around the car's year, when known.
   const yearFrom = year ? Math.max(1900, year - 2) : null;
@@ -801,12 +806,12 @@ app.get('/api/similar-cars', dbRequired, requireAuth, asyncHandler(async (req, r
         '&model=' + encodeURIComponent(model) +
         (yearFrom ? `&year-from=${yearFrom}` : '') +
         (yearTo ? `&year-to=${yearTo}` : ''),
-      note: `AutoTrader cars — ${make} ${model}${trim ? ' ' + trim : ''}${yearLabel ? `, ${yearFrom} to ${yearTo}` : ''}. Narrow it by price, mileage and postcode on AutoTrader.`,
+      note: `AutoTrader cars — ${make} ${model}${trim ? ' ' + trim : ''}${engineType ? ' ' + engineType : ''}${yearLabel ? `, ${yearFrom} to ${yearTo}` : ''}. AutoTrader's search URL has no engine filter, so check the engine on the listing — the eBay and Marketplace searches above do include it. Narrow it by price, mileage and postcode on AutoTrader.`,
     },
   ];
 
   res.json({
-    car: { id: car.id, make, model, trim, year },
+    car: { id: car.id, make, model, trim, engine_type: engineType, year },
     query,
     year_from: yearFrom,
     year_to: yearTo,
@@ -909,9 +914,16 @@ app.get('/api/lookup/reg', dbRequired, requireAuth, asyncHandler(async (req, res
     console.error('DVLA lookup failed:', e.message);
     return res.status(502).json({ error: 'DVLA could not be reached just now — try again in a moment.' });
   }
+  // Derive an engine type from DVLA's capacity + fuel, e.g. 1596cc
+  // Petrol -> "1.6 Petrol". The frontend offers this as the engine
+  // type; the user can change it before saving.
+  const engineType = (dvla.engineCapacity != null && dvla.fuelType)
+    ? (Number(dvla.engineCapacity) / 1000).toFixed(1) + ' ' + titleCaseWord(dvla.fuelType)
+    : null;
   const result = {
     registration: reg,
     make: normaliseMake(dvla.make),
+    engine_type: engineType,
     // DVLA does not return a model — the user picks it from the dropdown.
     model: null,
     // DVLA does not return trim/spec either — the user fills that in.
@@ -995,7 +1007,7 @@ app.get('/api/auth/me', dbRequired, (req, res) => {
 // order history.
 app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, make, model, year, trim, colour, notes, created_at
+    `SELECT id, make, model, year, trim, engine_type, colour, notes, created_at
      FROM cars WHERE share_token = $1 AND shared = TRUE`,
     [req.params.token]
   );
@@ -1093,12 +1105,12 @@ app.get('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
 }));
 
 app.post('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
-  const { make, model, year, trim, registration, colour, notes } = req.body || {};
+  const { make, model, year, trim, engine_type, registration, colour, notes } = req.body || {};
   if (!make || !model) return res.status(400).json({ error: 'Choose a make and model for the car.' });
   const { rows } = await pool.query(
-    `INSERT INTO cars (user_id, make, model, year, trim, registration, colour, notes)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-    [req.user.id, String(make).trim(), String(model).trim(), toIntOrNull(year), toStrOrNull(trim), toStrOrNull(registration), toStrOrNull(colour), toStrOrNull(notes)]
+    `INSERT INTO cars (user_id, make, model, year, trim, engine_type, registration, colour, notes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [req.user.id, String(make).trim(), String(model).trim(), toIntOrNull(year), toStrOrNull(trim), toStrOrNull(engine_type), toStrOrNull(registration), toStrOrNull(colour), toStrOrNull(notes)]
   );
   res.status(201).json(rows[0]);
 }));
@@ -1109,12 +1121,13 @@ app.patch('/api/cars/:id', dbRequired, requireAuth, asyncHandler(async (req, res
   const b = req.body || {};
   const { rows } = await pool.query(
     `UPDATE cars SET make = $2, model = $3, year = $4, trim = $5,
-       registration = $6, colour = $7, notes = $8 WHERE id = $1 RETURNING *`,
+       engine_type = $6, registration = $7, colour = $8, notes = $9 WHERE id = $1 RETURNING *`,
     [req.params.id,
      b.make !== undefined ? String(b.make).trim() : c.make,
      b.model !== undefined ? String(b.model).trim() : c.model,
      b.year !== undefined ? toIntOrNull(b.year) : c.year,
      b.trim !== undefined ? toStrOrNull(b.trim) : c.trim,
+     b.engine_type !== undefined ? toStrOrNull(b.engine_type) : c.engine_type,
      b.registration !== undefined ? toStrOrNull(b.registration) : c.registration,
      b.colour !== undefined ? toStrOrNull(b.colour) : c.colour,
      b.notes !== undefined ? toStrOrNull(b.notes) : c.notes]

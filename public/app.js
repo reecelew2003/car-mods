@@ -27,6 +27,17 @@ const CAR_MAKES = {
   'Volkswagen': ['Golf', 'Polo', 'Passat', 'Tiguan', 'T-Roc', 'Up!', 'ID.3'],
   'Volvo': ['XC40', 'XC60', 'V40', 'S60'],
 };
+// Engine types — size + fuel, e.g. "1.6 Petrol". "Other" lets the user
+// type their exact engine (e.g. "1.6 EcoBoost Petrol", "2.0 TDI").
+// The engine type is included in part-finder and similar-car searches
+// for that car, so results are filtered to that exact engine.
+const ENGINE_TYPES = [
+  '1.0 Petrol', '1.2 Petrol', '1.4 Petrol', '1.5 Petrol', '1.6 Petrol',
+  '1.8 Petrol', '2.0 Petrol', '2.5 Petrol', '3.0 Petrol',
+  '1.5 Diesel', '1.6 Diesel', '2.0 Diesel', '2.2 Diesel', '3.0 Diesel',
+  '1.0 Hybrid', '1.5 Hybrid', '1.8 Hybrid', '2.0 Hybrid', '2.5 Hybrid',
+  'Electric',
+];
 const CURRENT_YEAR = new Date().getFullYear();
 function fillSelect(sel, options, placeholder, allowOther = true) {
   sel.innerHTML = (placeholder ? `<option value="">${esc(placeholder)}</option>` : '') +
@@ -35,10 +46,24 @@ function fillSelect(sel, options, placeholder, allowOther = true) {
 }
 function setupCarForm(form) {
   const makeSel = form.elements.make, modelSel = form.elements.model, yearSel = form.elements.year;
+  const engineSel = form.elements.engine_type;
   const makeOther = form.querySelector('[name="make_other"]');
   const modelOther = form.querySelector('[name="model_other"]');
+  const engineOther = form.querySelector('[name="engine_other"]');
   fillSelect(makeSel, Object.keys(CAR_MAKES), 'Make…');
   fillSelect(yearSel, Array.from({ length: CURRENT_YEAR - 1989 }, (_, i) => String(CURRENT_YEAR - i)), 'Year…', false);
+  if (engineSel) fillSelect(engineSel, ENGINE_TYPES, 'Engine type…');
+  const setEngine = (value) => {
+    if (!engineSel) return;
+    if (!value) { engineSel.value = ''; engineOther.classList.add('hidden'); }
+    else if (ENGINE_TYPES.includes(value)) { engineSel.value = value; engineOther.classList.add('hidden'); engineOther.value = ''; }
+    else { engineSel.value = 'Other'; engineOther.classList.remove('hidden'); engineOther.value = value; }
+  };
+  if (engineSel) engineSel.addEventListener('change', () => {
+    const other = engineSel.value === 'Other';
+    engineOther.classList.toggle('hidden', !other);
+    if (!other) engineOther.value = '';
+  });
   const syncModels = (make, keepModel) => {
     const models = CAR_MAKES[make] || [];
     fillSelect(modelSel, models, 'Model…');
@@ -57,19 +82,29 @@ function setupCarForm(form) {
     modelOther.classList.toggle('hidden', !other);
     if (!other) modelOther.value = '';
   });
+  form._setEngine = setEngine;
   form._setVehicle = (car) => {
     if (CAR_MAKES[car.make]) { makeSel.value = car.make; makeOther.classList.add('hidden'); }
     else if (car.make) { makeSel.value = 'Other'; makeOther.classList.remove('hidden'); makeOther.value = car.make; }
     else makeSel.value = '';
     syncModels(CAR_MAKES[car.make] ? car.make : '', car.model || '');
     yearSel.value = car.year ? String(car.year) : '';
+    if (car.engine_type !== undefined) setEngine(car.engine_type || '');
   };
   form._vehicleBody = () => {
     const make = makeSel.value === 'Other' ? (makeOther.value || '').trim() : makeSel.value;
     const model = modelSel.value === 'Other' ? (modelOther.value || '').trim() : modelSel.value;
-    return { make, model, year: yearSel.value ? Number(yearSel.value) : null };
+    const engine_type = engineSel
+      ? (engineSel.value === 'Other' ? (engineOther.value || '').trim() : (engineSel.value || null))
+      : null;
+    return { make, model, year: yearSel.value ? Number(yearSel.value) : null, engine_type };
   };
 }
+
+// Full label for a car, including engine type when set — used for
+// search queries (parts finder, similar cars) so they are filtered to
+// that car's exact engine.
+const carSearchLabel = (c) => [c.year, c.make, c.model, c.trim, c.engine_type].filter(Boolean).join(' ');
 
 let cars = [], parts = [], plans = [], selectedCarId = null;
 let currentUser = null;
@@ -276,7 +311,7 @@ async function loadSelected() {
   } catch (e) { showDbError('Could not load this car: ' + e.message); return; }
 
   $('#spec-title').textContent = [car.year, car.make, car.model, car.trim].filter(Boolean).join(' ');
-  $('#spec-meta').textContent = [car.registration, car.colour].filter(Boolean).join(' · ');
+  $('#spec-meta').textContent = [car.registration, car.engine_type, car.colour].filter(Boolean).join(' · ');
   $('#spec-notes').textContent = car.notes || '';
   renderSharePanel(car);
 
@@ -315,7 +350,7 @@ async function renderSimilarCars() {
   box.innerHTML = '<p class="muted">Finding similar cars…</p>';
   try {
     const data = await api(`/api/similar-cars?carId=${selectedCarId}`);
-    const carLabel = [data.car.year, data.car.make, data.car.model, data.car.trim].filter(Boolean).join(' ');
+    const carLabel = [data.car.year, data.car.make, data.car.model, data.car.trim, data.car.engine_type].filter(Boolean).join(' ');
     if (!data.links.length) {
       box.innerHTML = `<p class="muted">${esc(data.message || 'Similar-car searches need a make and model on this car.')}</p>`;
       return;
@@ -519,7 +554,7 @@ async function showWheelbaseFitment(carId, size) {
   const box = $('#wheelbase-fitment-results');
   if (!box) return;
   const car = cars.find((c) => c.id === carId);
-  const carLabel = car ? [car.year, car.make, car.model].filter(Boolean).join(' ') : 'your car';
+  const carLabel = car ? carSearchLabel(car) : 'your car';
   box.innerHTML = `<p class="muted">Checking Wheelbase fitment for ${esc(carLabel)}…</p>`;
   try {
     const data = await api(`/api/finder/wheelbase-fitment?carId=${carId}` + (size ? `&size=${size}` : ''));
@@ -611,9 +646,8 @@ function showFinderResults(title, queries) {
   // otherwise the garage's currently selected car.
   let fitmentCarId = null;
   if (wheel) {
-    const picked = ($('#finder-car-select').value || '').trim();
-    const pickedCar = picked ? cars.find((c) => [c.year, c.make, c.model].filter(Boolean).join(' ') === picked) : null;
-    fitmentCarId = pickedCar ? pickedCar.id : selectedCarId;
+    const pickedId = Number($('#finder-car-select').value || 0);
+    fitmentCarId = pickedId || selectedCarId;
   }
   $('#finder-results').innerHTML = `<h4>${esc(title)}</h4>` +
     (fitmentCarId ? '<div id="wheelbase-fitment-results"></div>' : '') +
@@ -626,17 +660,18 @@ function showFinderResults(title, queries) {
 }
 function renderFinderChips() {
   const car = cars.find((c) => c.id === selectedCarId);
-  const carText = car ? [car.year, car.make, car.model].filter(Boolean).join(' ') : '';
   // Pick-a-car dropdown for the finder (garage cars, not free text).
   const sel = $('#finder-car-select');
   sel.innerHTML = '<option value="">Any car</option>' +
-    cars.map((c) => `<option value="${esc([c.year, c.make, c.model].filter(Boolean).join(' '))}">${esc([c.year, c.make, c.model].filter(Boolean).join(' '))}</option>`).join('');
-  sel.value = carText;
+    cars.map((c) => `<option value="${c.id}">${esc([c.year, c.make, c.model, c.trim, c.engine_type].filter(Boolean).join(' '))}</option>`).join('');
+  sel.value = car ? String(car.id) : '';
   $('#finder-chips').innerHTML = FINDER_CATEGORIES.map((cat) =>
     `<button class="chip" data-cat="${esc(cat)}">${esc(cat)}</button>`).join('');
   document.querySelectorAll('#finder-chips .chip').forEach((b) => {
     b.onclick = () => {
-      const chosen = $('#finder-car-select').value;
+      const chosenId = Number($('#finder-car-select').value || 0);
+      const chosenCar = chosenId ? cars.find((c) => c.id === chosenId) : null;
+      const chosen = chosenCar ? carSearchLabel(chosenCar) : '';
       showFinderResults('Browse: ' + (chosen || 'any car') + ' — ' + b.dataset.cat, [chosen ? chosen + ' ' + b.dataset.cat : b.dataset.cat]);
     };
   });
@@ -722,7 +757,7 @@ async function loadShare(token) {
     $('#share-content').innerHTML = `
       <section class="card spec">
         <h2>${esc(title)}</h2>
-        <p class="muted">${[car.colour].filter(Boolean).map(esc).join(' · ')}</p>
+        <p class="muted">${[car.engine_type, car.colour].filter(Boolean).map(esc).join(' · ')}</p>
         ${car.notes ? `<p class="muted">${esc(car.notes)}</p>` : ''}
         <div class="totals">
           <div class="total"><span class="total-num">${gbp(spent)}</span><span class="total-label">Spent so far</span></div>
@@ -792,6 +827,9 @@ async function lookupReg() {
     const form = $('#add-car-form');
     if (data.make) form._setVehicle({ make: data.make, model: '', year: data.year || '' });
     else if (data.year) form.elements.year.value = String(data.year);
+    // DVLA gives capacity + fuel, e.g. "1.6 Petrol" — fill the engine
+    // dropdown with it (the user can change it before saving).
+    if (data.engine_type) form._setEngine(data.engine_type);
     form.elements.registration.value = data.registration || reg.toUpperCase().replace(/\s+/g, '');
     if (data.colour) form.elements.colour.value = data.colour;
     const bits = [];
@@ -821,7 +859,7 @@ $('#add-car-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const body = Object.fromEntries(f.entries());
-  delete body.make_other; delete body.model_other;
+  delete body.make_other; delete body.model_other; delete body.engine_other;
   Object.assign(body, e.target._vehicleBody());
   try {
     const car = await api('/api/cars', 'POST', body);
@@ -844,7 +882,7 @@ $('#edit-car-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const body = Object.fromEntries(f.entries());
-  delete body.make_other; delete body.model_other;
+  delete body.make_other; delete body.model_other; delete body.engine_other;
   Object.assign(body, e.target._vehicleBody());
   try {
     await api('/api/cars/' + selectedCarId, 'PATCH', body);
@@ -893,7 +931,9 @@ $('#add-plan-form').addEventListener('submit', async (e) => {
 
 $('#finder-by-part').onclick = () => {
   const part = $('#finder-part').value.trim();
-  const carText = ($('#finder-car-select').value || '').trim();
+  const pickedId = Number($('#finder-car-select').value || 0);
+  const pickedCar = pickedId ? cars.find((c) => c.id === pickedId) : null;
+  const carText = pickedCar ? carSearchLabel(pickedCar) : '';
   if (!part) { alert('Type a part name first.'); return; }
   showFinderResults('Search: ' + part, [carText ? carText + ' ' + part : part]);
 };

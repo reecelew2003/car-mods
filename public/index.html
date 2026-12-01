@@ -110,6 +110,8 @@
       <input name="model_other" placeholder="Model (type your own)" class="hidden">
       <select name="year" aria-label="Year"></select>
       <input name="trim" placeholder="Trim / spec (e.g. Mk7.5 GTI)">
+      <select name="engine_type" aria-label="Engine type"></select>
+      <input name="engine_other" placeholder="Engine type (type your own, e.g. 1.6 EcoBoost Petrol)" class="hidden">
       <input name="registration" placeholder="Registration">
       <input name="colour" placeholder="Colour">
       <input name="notes" placeholder="Notes" class="span2">
@@ -154,6 +156,8 @@
         <input name="model_other" placeholder="Model (type your own)" class="hidden">
         <select name="year" aria-label="Year"></select>
         <input name="trim" placeholder="Trim / spec">
+        <select name="engine_type" aria-label="Engine type"></select>
+        <input name="engine_other" placeholder="Engine type (type your own, e.g. 1.6 EcoBoost Petrol)" class="hidden">
         <input name="registration" placeholder="Registration">
         <input name="colour" placeholder="Colour">
         <input name="notes" placeholder="Notes" class="span2">
@@ -249,7 +253,7 @@
     <!-- Finder -->
     <section id="tab-finder" class="card tabpane hidden">
       <h3>Parts finder</h3>
-      <p class="muted">Search for a part and we’ll build a search on eBay UK and Google Shopping — prices come from the seller’s own page, so nothing here is a quoted price. For wheels, pick a car first: we’ll show wheels Wheelbase has fitment-checked for that exact car, with its PCD (e.g. 4x108) and an “Add to parts” button. If the PCD can’t be worked out, we’ll say so instead of guessing.</p>
+      <p class="muted">Search for a part and we’ll build a search on eBay UK and Google Shopping — prices come from the seller’s own page, so nothing here is a quoted price. For wheels, pick a car first: we’ll show wheels Wheelbase has fitment-checked for that exact car, with its PCD (e.g. 4x108) and an “Add to parts” button. If your car has an engine type set, part searches for that car include it, so results are filtered to that exact engine. If the PCD can’t be worked out, we’ll say so instead of guessing.</p>
       <div class="form-grid">
         <input id="finder-part" placeholder="Part name (e.g. coilovers)">
         <select id="finder-car-select" aria-label="Car"></select>
@@ -263,7 +267,7 @@
     <!-- Similar cars for sale -->
     <section id="tab-similar" class="card tabpane hidden">
       <h3>Similar cars for sale</h3>
-      <p class="muted">Cars like this one — same make and model, similar year and trim where known — for sale on eBay, Facebook Marketplace and AutoTrader. These are search links to each site, not listings from this app: prices, mileage, location and condition are on the seller’s own page.</p>
+      <p class="muted">Cars like this one — same make and model, similar year, trim and engine type where known — for sale on eBay, Facebook Marketplace and AutoTrader. These are search links to each site, not listings from this app: prices, mileage, location and condition are on the seller’s own page.</p>
       <div id="similar-results"><p class="muted">Loading…</p></div>
     </section>
   </div>

@@ -103,6 +103,18 @@ Car Mods app, rebuilt as standalone deployable code.
   the car's notes if the notes box is empty. Without a DVLA key the
   lookup button says a key is needed instead of guessing. See
   "Registration lookup" below for how to get a key.
+- **Engine type filters searches.** When a car has an engine type set,
+  part-finder searches for that car include it (e.g. "2014 Ford Fiesta
+  ST 1.6 Petrol coilovers"), and the Similar cars tab includes it in
+  its eBay and Facebook Marketplace searches, so results are filtered
+  to that exact engine instead of the model in general. AutoTrader's
+  search URL has no engine filter, so its link does not include the
+  engine — check it on the listing. Wheelbase fitment is by vehicle
+  variant and year, so the engine type is shown with the fitment
+  result but does not change the PCD. Cars with no engine type set
+  search exactly as before. The DVLA registration lookup also suggests
+  an engine type from the capacity and fuel it returns (e.g. 1596cc
+  Petrol -> "1.6 Petrol"), which you can change before saving.
 - **Feedback button.** Signed-in users see a **💬 Feedback** button in
   the top bar. It opens a small form — type (Bug / Idea / Other),
   message, and an optional contact if they want a reply — saved in a
@@ -154,8 +166,10 @@ Car Mods app, rebuilt as standalone deployable code.
 ## Similar cars for sale
 
 On a car's page, the **Similar cars** tab finds cars like it for sale.
-It uses the car's own specs — make, model, trim and year — and builds
-a search on each of three sites:
+It uses the car's own specs — make, model, trim, engine type and year — and builds
+a search on each of three sites (the engine type is included in the
+eBay and Facebook Marketplace search text; AutoTrader's search URL has
+no engine filter):
 
 - **eBay UK** — `https://www.ebay.co.uk/sch/6001/i.html?_nkw=<make model trim>`
   (category 6001 = Cars). eBay's bot protection returns a 403 to plain
@@ -206,8 +220,10 @@ DVLA Vehicle Enquiry Service and fills in what DVLA returns.
 **What DVLA returns:** make, year of manufacture, colour, fuel type,
 engine size (cc), tax status / tax due date, MOT status / expiry, year
 of first registration, CO2 emissions. The app fills in make, year,
-colour and registration from that, shows the fuel / engine / tax / MOT
-details, and adds them to the car's notes if the notes box is empty.
+colour and registration from that, suggests an engine type from the
+engine size and fuel type (e.g. 1596cc Petrol -> "1.6 Petrol"), shows
+the fuel / engine / tax / MOT details, and adds them to the car's notes
+if the notes box is empty.
 
 **What DVLA does NOT return:** the model, the trim/spec, or any owner
 details. So the model and trim are always left for you to pick from
@@ -239,11 +255,13 @@ vehicle, and it never scrapes a reg-check website.
 - **Feedback button:** signed-in users can send feedback (Bug / Idea /
   Other, message, optional contact) from the top bar; the admin reads
   it in the admin panel — see "Feedback" above.
-- **Garage:** add multiple cars (make, model, year, trim/spec, registration,
-  colour, notes), switch between them, edit and delete. Make, model and
-  year are dropdowns: pick a common make, then a model for that make,
-  then a year (1990 to the current year) — each with an "Other…" option
-  that lets you type your own make or model instead. The parts finder's
+- **Garage:** add multiple cars (make, model, year, trim/spec, engine type,
+  registration, colour, notes), switch between them, edit and delete.
+  Make, model, year and engine type are dropdowns: pick a common make,
+  then a model for that make, then a year (1990 to the current year) and
+  an engine type (size + fuel, e.g. "1.6 Petrol", or "Electric") — each
+  with an "Other…" option that lets you type your own make, model or
+  engine instead (e.g. "1.6 EcoBoost Petrol"). The parts finder's
   by-car picker is a dropdown of your garage cars too.
 - **Spec plate per car:** live totals — spent so far, parts fitted, planned
   estimate, next mod up.
