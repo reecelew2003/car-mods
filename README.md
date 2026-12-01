@@ -267,6 +267,7 @@ vehicle, and it never scrapes a reg-check website.
 
 ## Features
 
+- **Banner:** the top of the site is a hero banner (`public/banner.webp` — a wide dark garage shot of a modified hatchback with an orange/pink glow, matching the site's theme, no text in the image) with the "Car Mods" title and tagline overlaid on it, readable via a dark gradient. It crops sensibly on mobile rather than stretching.
 - **Feedback button:** signed-in users can send feedback (Bug / Idea /
   Other, message, optional contact) from the top bar; the admin reads
   it in the admin panel — see "Feedback" above.
