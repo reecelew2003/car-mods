@@ -50,7 +50,10 @@
 // chars, letters/digits/underscore, stored lowercase, unique
 // case-insensitively) shown as @username on shared builds, in the
 // top bar and in admin lists, falling back to their email when they
-// have not picked one. A signed-in user can follow a shared car
+// have not picked one. A username is PERMANENT once set: it can
+// never be changed or removed, by the user, by sign-up, or by an
+// admin — PATCH /api/auth/profile rejects any change to an existing
+// username (see that endpoint). A signed-in user can follow a shared car
 // (`follows` table); following never makes an unshared car visible,
 // and unsharing a car cuts followers' access until it is shared
 // again. Emails are never shown to other users on share views or in
@@ -317,8 +320,10 @@ const PART_STATUSES = ['watching', 'wanted', 'ordered', 'delivered', 'fitted'];
 const PLAN_STATUSES = ['Idea', 'Researching', 'Ready to buy', 'In progress', 'Done'];
 // Public usernames: 3–20 chars, letters, digits and underscores only,
 // stored lowercase so uniqueness is case-insensitive. Returns the
-// normalised username, null for an empty value (clearing it), or
-// undefined when the value is present but invalid.
+// normalised username, null for an empty value, or undefined when
+// the value is present but invalid. An empty value never clears a
+// username — see PATCH /api/auth/profile, which rejects clearing
+// (or changing) a username once one is set.
 const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
 function parseUsername(v) {
   if (v === '' || v === null || v === undefined) return null;
@@ -1102,7 +1107,9 @@ app.post('/api/auth/signup', dbRequired, asyncHandler(async (req, res) => {
   if (!password || String(password).length < 8) {
     return res.status(400).json({ error: 'Password must be at least 8 characters.' });
   }
-  // Optional username at sign-up — same rules as changing it later.
+  // Optional username at sign-up — same validation rules, and
+  // permanent once set (this only creates a new user, so it can
+  // never overwrite an existing account's username).
   const cleanUsername = parseUsername(username);
   if (cleanUsername === undefined) {
     return res.status(400).json({ error: 'Username must be 3–20 characters, letters, numbers and underscores only.' });
@@ -1155,16 +1162,33 @@ app.get('/api/auth/me', dbRequired, (req, res) => {
   res.json({ id: req.user.id, email: req.user.email, username: req.user.username || null, is_admin: isAdminUser(req.user) });
 });
 
-// ---- Profile: set / change username ---------------------------------------
+// ---- Profile: set username (once, permanently) ---------------------------
 // Signed-in user only. Username is optional — existing users without
-// one keep working and are never locked out; this endpoint just lets
-// them pick one (or clear it with an empty value). 3–20 chars,
+// one keep working and are never locked out; this endpoint lets them
+// pick one for the first time. Once a username is set it is
+// PERMANENT: it can never be changed or removed — not by this
+// endpoint, not by signing up again, and not by an admin (there is
+// no admin endpoint that touches usernames). 3–20 chars,
 // letters/digits/underscore, stored lowercase, unique
-// case-insensitively — 400 for an invalid name, 409 when taken.
+// case-insensitively — 400 for an invalid name, 409 when taken, and
+// 409 with "Username is permanent once set" for any attempt to
+// change or clear an existing username. Re-sending the same
+// username is a no-op and returns the user unchanged.
 app.patch('/api/auth/profile', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const cleanUsername = parseUsername((req.body || {}).username);
   if (cleanUsername === undefined) {
     return res.status(400).json({ error: 'Username must be 3–20 characters, letters, numbers and underscores only.' });
+  }
+  // Read the current username from the database (not the session
+  // snapshot) so a stale session can never bypass the lock.
+  const { rows: currentRows } = await pool.query(
+    'SELECT username FROM users WHERE id = $1', [req.user.id]);
+  const existingUsername = currentRows[0] ? currentRows[0].username : null;
+  if (existingUsername) {
+    if (cleanUsername && cleanUsername === String(existingUsername).toLowerCase()) {
+      return res.json({ id: req.user.id, email: req.user.email, username: existingUsername, is_admin: isAdminUser(req.user) });
+    }
+    return res.status(409).json({ error: 'Username is permanent once set — it can’t be changed or removed.' });
   }
   if (cleanUsername && await usernameTaken(cleanUsername, req.user.id)) {
     return res.status(409).json({ error: 'That username is already taken — pick another one.' });

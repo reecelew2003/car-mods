@@ -672,27 +672,62 @@ function showApp(user) {
 
 // Identity shown in the top bar: @username when set, otherwise the
 // email. The menu still shows the user's own email (it is their own
-// account), plus the username picker.
+// account). Once a username is set it is permanent: the picker is
+// hidden and the username is shown as read-only text instead —
+// there is no way to change it from the UI.
 function setUserIdentity(user) {
   const label = user.username ? '@' + user.username : user.email;
   $('#user-email').textContent = label;
   $('#user-menu-label').textContent = label;
-  const input = $('#username-input');
-  if (input) input.value = user.username || '';
+  const pickerRow = $('#username-picker-row');
+  const setLine = $('#username-set');
+  const setValue = $('#username-set-value');
+  if (user.username) {
+    if (pickerRow) pickerRow.classList.add('hidden');
+    if (setLine) setLine.classList.remove('hidden');
+    if (setValue) setValue.textContent = '@' + user.username;
+  } else {
+    if (pickerRow) pickerRow.classList.remove('hidden');
+    if (setLine) setLine.classList.add('hidden');
+    const input = $('#username-input');
+    if (input) input.value = '';
+  }
 }
 
 // Save a username from the account menu or the nudge banner. The
 // server validates it (3–20 chars, letters/digits/underscore,
-// unique) and returns the updated user.
+// unique, permanent once set) and returns the updated user.
+// Confirm step: the first tap only warns that the username is
+// permanent and asks for a second tap to confirm — the username is
+// only sent to the server on the second tap. Editing the input
+// resets the confirmation.
+let usernameConfirmPending = false;
+let usernameConfirmValue = '';
 async function saveUsername(value, statusEl) {
   const username = (value || '').trim();
+  if (!username) {
+    if (statusEl) statusEl.textContent = 'Enter a username first.';
+    return;
+  }
+  if (currentUser && currentUser.username) {
+    if (statusEl) statusEl.textContent = 'Username is permanent once set — it can’t be changed.';
+    return;
+  }
+  if (!usernameConfirmPending || usernameConfirmValue !== username.toLowerCase()) {
+    usernameConfirmPending = true;
+    usernameConfirmValue = username.toLowerCase();
+    if (statusEl) statusEl.textContent = 'This is permanent — you can’t change it later. Tap Save again to confirm @' + username.toLowerCase() + '.';
+    return;
+  }
+  usernameConfirmPending = false;
+  usernameConfirmValue = '';
   try {
-    const user = await api('/api/auth/profile', 'PATCH', { username: username || null });
+    const user = await api('/api/auth/profile', 'PATCH', { username });
     currentUser = user;
     setUserIdentity(user);
     const nudge = $('#username-nudge');
     if (nudge) nudge.classList.toggle('hidden', !!user.username);
-    if (statusEl) statusEl.textContent = username ? 'Username saved — you’re @' + user.username + '.' : 'Username removed.';
+    if (statusEl) statusEl.textContent = 'Username saved — you’re @' + user.username + '. This is permanent and can’t be changed.';
     loadFollowing();
   } catch (err) {
     if (statusEl) statusEl.textContent = err.message;
@@ -700,6 +735,10 @@ async function saveUsername(value, statusEl) {
 }
 $('#save-username-btn').onclick = () => saveUsername($('#username-input').value, $('#username-status'));
 $('#username-nudge-save').onclick = () => saveUsername($('#username-nudge-input').value, $('#username-nudge-status'));
+for (const inputId of ['#username-input', '#username-nudge-input']) {
+  const input = $(inputId);
+  if (input) input.addEventListener('input', () => { usernameConfirmPending = false; usernameConfirmValue = ''; });
+}
 
 // ---- Top-bar account hideaway menu --------------------------------------
 // The top bar shows only a small account button (signed-in email). The

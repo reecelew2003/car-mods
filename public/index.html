@@ -25,11 +25,12 @@
           <span id="user-email" class="user-menu-email"></span>
           <div class="profile-box">
             <label for="username-input">Username</label>
-            <div class="row">
+            <div class="row" id="username-picker-row">
               <input id="username-input" placeholder="e.g. fiesta_st" maxlength="20" autocomplete="off">
               <button id="save-username-btn" class="btn primary" type="button">Save</button>
             </div>
-            <p id="username-status" class="muted">3–20 characters, letters, numbers and underscores. Shown publicly as @username on shared builds — your email is never shown to other users.</p>
+            <p id="username-set" class="hidden"><strong id="username-set-value"></strong> — permanent, it can’t be changed.</p>
+            <p id="username-status" class="muted">3–20 characters, letters, numbers and underscores. Shown publicly as @username on shared builds — your email is never shown to other users. <strong>This is permanent — once you save a username, you can’t change it later.</strong></p>
           </div>
           <a id="admin-link" class="btn hidden" href="/admin" role="menuitem">Admin</a>
           <button id="logout-btn" class="btn danger" type="button" role="menuitem">Log out</button>
@@ -99,6 +100,7 @@
   <div id="app-view" class="hidden">
   <div id="username-nudge" class="card username-nudge hidden">
     <p><strong>Pick a username</strong> — it’s how other people will see you on shared builds (as @username). Your email is never shown to them.</p>
+    <p><strong>This is permanent — once you save a username, you can’t change it later.</strong></p>
     <div class="row">
       <input id="username-nudge-input" placeholder="e.g. fiesta_st" maxlength="20" autocomplete="off">
       <button id="username-nudge-save" class="btn primary" type="button">Save username</button>

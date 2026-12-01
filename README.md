@@ -22,13 +22,19 @@ Car Mods app, rebuilt as standalone deployable code.
   views. Maintenance records are never shown on shared views at all —
   no costs, garages or service history leak through a share link.
   There is no public list or browse of other users' cars.
-- **Usernames.** Pick a username in the account menu (top bar) — 3–20
+- **Usernames — permanent once set.** Pick a username in the account menu (top bar) — 3–20
   characters, letters, numbers and underscores, stored lowercase, unique
   across the app. It is shown publicly as **@username** on shared builds
   ("Built by @username"), in the top bar, and in the admin's visitor and
   feedback lists (falling back to the email when no username is set).
   Existing users without a username keep working exactly as before and
-  are never locked out — the app just prompts them to pick one. Your
+  are never locked out — the app just prompts them to pick one. Once you
+  save a username it is **permanent: it can never be changed or removed**,
+  by you, by signing up again, or by an admin — the server rejects any
+  attempt to change it, and the account menu then shows it as read-only
+  text instead of an editable field. The app warns you of this before
+  you confirm ("This is permanent — you can't change it later") and
+  asks you to tap Save a second time to confirm. Your
   email is never shown to other users on share views or in Following
   lists — only your @username.
 - **Follow builds.** A signed-in user who opens a shared build can tap
@@ -349,7 +355,7 @@ vehicle, and it never scrapes a reg-check website.
 
 ## Features
 
-- **Usernames and following:** pick a public @username in the account menu (3–20 characters, letters/numbers/underscores, unique); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
+- **Usernames and following:** pick a public @username in the account menu (3–20 characters, letters/numbers/underscores, unique, **permanent once set — it can never be changed or removed**); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
 - **Banner:** the top of the site is a hero banner (`public/banner.webp` — a wide dark garage shot of a modified hatchback with an orange/pink glow, matching the site's theme, no text in the image) with the "Car Mods" title and tagline overlaid on it, readable via a dark gradient. It crops sensibly on mobile rather than stretching.
 - **Feedback button:** signed-in users can send feedback (Bug / Idea /
   Other, message, optional contact) from the top bar; the admin reads
@@ -426,10 +432,12 @@ vehicle, and it never scrapes a reg-check website.
   migration also adds `username` to `users` (unique, case-insensitive,
   nullable — existing users keep working without one) and creates the
   `follows` table; deleting a user or a car deletes their follows
-  (ON DELETE CASCADE).
+  (ON DELETE CASCADE). A username is permanent once set — the profile
+  endpoint rejects any change or removal of an existing username, and
+  there is no admin route that can change one.
 - API: `POST /api/auth/signup`, `POST /api/auth/login`,
   `POST /api/auth/logout`, `GET /api/auth/me`,
-  `PATCH /api/auth/profile` (signed in only — set/change username),
+  `PATCH /api/auth/profile` (signed in only — set username once; permanent, cannot be changed or removed afterwards),
   `GET /api/following` (signed in only — builds you follow),
   `GET/POST/DELETE /api/follows/:carId` (signed in only — follow status,
   follow, unfollow a shared build),
