@@ -1270,6 +1270,16 @@ function socialLinksHtml(socials) {
     `<a class="btn small" href="${esc(socials[p])}" target="_blank" rel="noopener">${esc(SOCIAL_LABELS[p])}</a>`).join('') + '</div>';
 }
 
+// Same links, but as bare buttons to sit in the share view's Follow
+// row — no wrapper, no "No social links" text: when the owner has
+// set no links this returns '' and the row is just the Follow button.
+function shareSocialLinksHtml(socials) {
+  const set = SOCIAL_ORDER.filter((p) => socials && socials[p]);
+  if (!set.length) return '';
+  return set.map((p) =>
+    `<a class="btn small" href="${esc(socials[p])}" target="_blank" rel="noopener">${esc(SOCIAL_LABELS[p])}</a>`).join('');
+}
+
 // Shared rendering for a public profile: @username, social links and
 // shared builds. Used by the Find-a-user profile view and by the
 // My Profile preview (preview: true hides the Follow buttons —
@@ -2033,7 +2043,7 @@ async function loadShare(token) {
       <section class="card spec">
         <h2>${esc(title)}</h2>
         <p class="muted">${ownerLine} · ${followerLine}</p>
-        <div class="row" id="share-follow-row">${followHtml}</div>
+        <div class="row" id="share-follow-row">${followHtml}${shareSocialLinksHtml(data.socials)}</div>
         <p class="muted">${[fullEngineType(car.engine_type, car.induction), powerLabel(car.power_ps), car.colour].filter(Boolean).map(esc).join(' · ')}</p>
         ${car.notes ? `<p class="muted">${esc(car.notes)}</p>` : ''}
         <div class="totals">

@@ -1442,11 +1442,15 @@ app.patch('/api/auth/profile', dbRequired, requireAuth, asyncHandler(async (req,
 // withheld from shared views — the owner shares the build, not their
 // order history. Maintenance records are never included at all: they
 // stay private to the owner even when sharing is on, so no costs,
-// garages or service history leak through a share link.
+// garages or service history leak through a share link. The owner's
+// social links (only the ones they set on their My Profile page,
+// cleaned to safe https URLs by cleanStoredSocials) are included as
+// `socials`, so the share view can show them next to the Follow
+// button — never the owner's email or user_id.
 app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
     `SELECT c.id, c.user_id, c.make, c.model, c.year, c.trim, c.engine_type, c.induction, c.power_ps, c.colour, c.notes, c.created_at,
-            u.username AS owner_username
+            u.username AS owner_username, u.social_links AS owner_social_links
      FROM cars c LEFT JOIN users u ON u.id = c.user_id
      WHERE c.share_token = $1 AND c.shared = TRUE`,
     [req.params.token]
@@ -1488,8 +1492,9 @@ app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
     followers = fr.map((r) => r.username || null);
   }
   // Never expose the owner's email (or user_id) on a public view.
-  const { user_id, ...publicCar } = car;
-  res.json({ car: publicCar, parts: parts.rows, plans: plans.rows, photos: photos.rows.map(photoMeta), owner_username: car.owner_username || null, follower_count: followerCount, following, followers });
+  const { user_id, owner_social_links, ...publicCar } = car;
+  const socials = cleanStoredSocials(owner_social_links);
+  res.json({ car: publicCar, parts: parts.rows, plans: plans.rows, photos: photos.rows.map(photoMeta), owner_username: car.owner_username || null, socials, follower_count: followerCount, following, followers });
 }));
 
 // ---- Follows: follow a shared build, Following feed ---------------------
