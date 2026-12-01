@@ -1,0 +1,562 @@
+// Car Mods — private-by-default app
+// Node.js + Express + Postgres (via DATABASE_URL).
+//
+// Auth: email + password sign-up / log-in. Passwords are hashed with
+// bcryptjs; sessions are random tokens stored hashed in the database and
+// sent as an httpOnly cookie. Every car, part and plan belongs to a user
+// (cars.user_id); a signed-in user sees ONLY their own garage.
+// Unauthenticated visitors see nothing except the login / sign-up page.
+//
+// Sharing: the owner of a car can turn sharing on, which generates an
+// unguessable share token and a link /share/<token>. Anyone with that
+// link can VIEW that one car (parts + plans) read-only, without signing
+// in. Turning sharing off (or regenerating the token) revokes the old
+// link. There is no public list of other users' cars.
+//
+// No personal data is seeded. A new user gets ONE clearly labelled
+// generic example car (2019 Volkswagen Golf GTI) in their own garage —
+// never shown to any other user. No data, parts, prices or orders from
+// any private app are included anywhere in this code.
+const express = require('express');
+const path = require('path');
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
+
+const app = express();
+app.set('trust proxy', 1);
+const PORT = process.env.PORT || 3000;
+const DATABASE_URL = process.env.DATABASE_URL;
+// Used to sign session cookies. In production set a long random value
+// (Railway: Variables -> SESSION_SECRET). The fallback below is for
+// local development only and must not be used in production.
+const SESSION_SECRET = process.env.SESSION_SECRET || 'dev-only-secret-change-me-in-production';
+if (!process.env.SESSION_SECRET) {
+  console.warn('WARNING: SESSION_SECRET is not set. Using an insecure dev default — set a long random SESSION_SECRET in Railway before going live.');
+}
+
+app.use(express.json({ limit: '256kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+let pool = null;
+if (DATABASE_URL) {
+  const { Pool } = require('pg');
+  pool = new Pool({ connectionString: DATABASE_URL, ssl: false });
+  pool.on('error', (err) => console.error('Postgres pool error:', err.message));
+} else {
+  console.warn('WARNING: DATABASE_URL is not set. The frontend will load, but the API will return 503 until a Postgres database is connected.');
+}
+
+function dbRequired(req, res, next) {
+  if (!pool) {
+    return res.status(503).json({ error: 'Database not configured. Set DATABASE_URL to a Postgres database (see README.md).' });
+  }
+  next();
+}
+
+// ---- Schema -------------------------------------------------------------
+async function initDb() {
+  if (!pool) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS cars (
+      id SERIAL PRIMARY KEY,
+      make TEXT NOT NULL,
+      model TEXT NOT NULL,
+      year INTEGER,
+      trim TEXT,
+      registration TEXT,
+      colour TEXT,
+      notes TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS plans (
+      id SERIAL PRIMARY KEY,
+      car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      category TEXT,
+      priority TEXT NOT NULL DEFAULT 'Medium',
+      est_cost_pence INTEGER,
+      target_date DATE,
+      status TEXT NOT NULL DEFAULT 'Idea',
+      notes TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS parts (
+      id SERIAL PRIMARY KEY,
+      car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      category TEXT,
+      price_pence INTEGER,
+      seller TEXT,
+      order_ref TEXT,
+      tracking_ref TEXT,
+      status TEXT NOT NULL DEFAULT 'watching',
+      date_ordered DATE,
+      date_delivered DATE,
+      date_fitted DATE,
+      notes TEXT,
+      plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  // Migrations for databases created by v1 (shared garage, no users):
+  // add ownership + sharing columns to cars. Existing rows keep
+  // user_id NULL, which means they belong to nobody and are never
+  // listed for any user — they are invisible, not leaked.
+  await pool.query(`
+    ALTER TABLE cars ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
+    ALTER TABLE cars ADD COLUMN IF NOT EXISTS share_token TEXT UNIQUE;
+    ALTER TABLE cars ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT FALSE;
+    CREATE INDEX IF NOT EXISTS idx_cars_user_id ON cars(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_parts_car_id ON parts(car_id);
+    CREATE INDEX IF NOT EXISTS idx_plans_car_id ON plans(car_id);
+  `);
+}
+
+// Seed ONE generic example car for a brand-new user, in their own garage.
+async function seedExampleForUser(userId) {
+  const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM cars WHERE user_id = $1', [userId]);
+  if (rows[0].n > 0) return;
+  const car = await pool.query(
+    `INSERT INTO cars (user_id, make, model, year, trim, colour, notes)
+     VALUES ($1, 'Volkswagen', 'Golf GTI', 2019, 'Mk7.5 GTI', 'Night Blue',
+             'Example car — delete this and add your own car.')
+     RETURNING id`,
+    [userId]
+  );
+  const carId = car.rows[0].id;
+  const plan = await pool.query(
+    `INSERT INTO plans (car_id, title, category, priority, est_cost_pence, status, notes)
+     VALUES ($1, 'Example: Stage 1 remap', 'Engine', 'Medium', 39900, 'Idea',
+             'Example plan — delete or edit it.')
+     RETURNING id`,
+    [carId]
+  );
+  const planId = plan.rows[0].id;
+  await pool.query(
+    `INSERT INTO parts (car_id, name, category, price_pence, status, date_fitted, notes, plan_id) VALUES
+       ($1, 'Example: uprated brake pads', 'Brakes', 8900, 'fitted', CURRENT_DATE, 'Example part — delete or edit it.', NULL),
+       ($1, 'Example: cat-back exhaust', 'Exhaust', 74900, 'wanted', NULL, 'Example part — delete or edit it.', NULL),
+       ($1, 'Example: lowering springs', 'Suspension', 24900, 'ordered', NULL, 'Example part — delete or edit it.', $2)`,
+    [carId, planId]
+  );
+  console.log(`Seeded example car (2019 Volkswagen Golf GTI) for user ${userId}.`);
+}
+
+// ---- Helpers ------------------------------------------------------------
+const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const toIntOrNull = (v) => (v === '' || v === null || v === undefined ? null : parseInt(v, 10));
+const toStrOrNull = (v) => (v === '' || v === null || v === undefined ? null : String(v).trim());
+const today = () => new Date().toISOString().slice(0, 10);
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+const PART_STATUSES = ['watching', 'wanted', 'ordered', 'delivered', 'fitted'];
+const PLAN_STATUSES = ['Idea', 'Researching', 'Ready to buy', 'In progress', 'Done'];
+const SESSION_DAYS = 30;
+
+// ---- Sessions / cookies ---------------------------------------------------
+// Cookie value is "<sessionId>.<rawToken>"; only the sha256 of the raw
+// token is stored, so a stolen database does not hand out live sessions.
+function parseSessionCookie(req) {
+  const header = req.headers.cookie || '';
+  const m = header.match(/(?:^|;\s*)cm_session=([^;]+)/);
+  if (!m) return null;
+  const parts = decodeURIComponent(m[1]).split('.');
+  if (parts.length !== 2) return null;
+  return { sessionId: parts[0], token: parts[1] };
+}
+
+function setSessionCookie(res, req, sessionId, token) {
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const value = `${sessionId}.${token}`;
+  const attrs = [
+    `cm_session=${encodeURIComponent(value)}`,
+    'HttpOnly',
+    'Path=/',
+    `Max-Age=${SESSION_DAYS * 24 * 3600}`,
+    'SameSite=Lax',
+  ];
+  if (secure) attrs.push('Secure');
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(res) {
+  res.setHeader('Set-Cookie', 'cm_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax');
+}
+
+async function createSession(res, req, userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const { rows } = await pool.query(
+    `INSERT INTO sessions (user_id, token_hash, expires_at)
+     VALUES ($1, $2, NOW() + ($3 || ' days')::interval) RETURNING id`,
+    [userId, sha256(token), String(SESSION_DAYS)]
+  );
+  setSessionCookie(res, req, rows[0].id, token);
+}
+
+// Attaches req.user when a valid, unexpired session cookie is present.
+// Does not reject on its own — use requireAuth for protected routes.
+async function loadSession(req, res, next) {
+  req.user = null;
+  const parsed = parseSessionCookie(req);
+  if (parsed && pool) {
+    try {
+      const { rows } = await pool.query(
+        `SELECT s.user_id, u.id, u.email FROM sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.id = $1 AND s.token_hash = $2 AND s.expires_at > NOW()`,
+        [parsed.sessionId, sha256(parsed.token)]
+      );
+      if (rows[0]) req.user = { id: rows[0].id, email: rows[0].email };
+    } catch (e) {
+      console.error('Session lookup failed:', e.message);
+    }
+  }
+  next();
+}
+
+function requireAuth(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Sign in to continue.' });
+  next();
+}
+
+app.use(loadSession);
+
+// Ownership helpers — every check is scoped by the signed-in user's id.
+async function ownCar(userId, carId) {
+  const { rows } = await pool.query(
+    'SELECT * FROM cars WHERE id = $1 AND user_id = $2', [carId, userId]);
+  return rows[0] || null;
+}
+// Returns the car a part/plan belongs to, only if the user owns that car.
+async function ownCarForPart(userId, partId) {
+  const { rows } = await pool.query(
+    `SELECT c.* FROM parts p JOIN cars c ON c.id = p.car_id
+     WHERE p.id = $1 AND c.user_id = $2`, [partId, userId]);
+  return rows[0] || null;
+}
+async function ownCarForPlan(userId, planId) {
+  const { rows } = await pool.query(
+    `SELECT c.* FROM plans p JOIN cars c ON c.id = p.car_id
+     WHERE p.id = $1 AND c.user_id = $2`, [planId, userId]);
+  return rows[0] || null;
+}
+
+// ---- Health -------------------------------------------------------------
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, db: !!pool, signedIn: !!req.user });
+});
+
+// ---- Auth ---------------------------------------------------------------
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+app.post('/api/auth/signup', dbRequired, asyncHandler(async (req, res) => {
+  const { email, password } = req.body || {};
+  if (!email || !EMAIL_RE.test(String(email).trim())) {
+    return res.status(400).json({ error: 'Enter a valid email address.' });
+  }
+  if (!password || String(password).length < 8) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  }
+  const cleanEmail = String(email).trim().toLowerCase();
+  const existing = await pool.query('SELECT id FROM users WHERE email = $1', [cleanEmail]);
+  if (existing.rows[0]) return res.status(409).json({ error: 'An account with that email already exists. Try logging in instead.' });
+  const hash = await bcrypt.hash(String(password), 10);
+  const { rows } = await pool.query(
+    'INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id, email',
+    [cleanEmail, hash]
+  );
+  const user = rows[0];
+  await seedExampleForUser(user.id);
+  await createSession(res, req, user.id);
+  res.status(201).json({ id: user.id, email: user.email });
+}));
+
+app.post('/api/auth/login', dbRequired, asyncHandler(async (req, res) => {
+  const { email, password } = req.body || {};
+  if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' });
+  const cleanEmail = String(email).trim().toLowerCase();
+  const { rows } = await pool.query('SELECT * FROM users WHERE email = $1', [cleanEmail]);
+  const user = rows[0];
+  // Same generic error whether the email or the password is wrong, so
+  // the endpoint does not reveal which accounts exist.
+  if (!user || !(await bcrypt.compare(String(password), user.password_hash))) {
+    return res.status(401).json({ error: 'Email or password is incorrect.' });
+  }
+  await createSession(res, req, user.id);
+  res.json({ id: user.id, email: user.email });
+}));
+
+app.post('/api/auth/logout', dbRequired, asyncHandler(async (req, res) => {
+  const parsed = parseSessionCookie(req);
+  if (parsed) await pool.query('DELETE FROM sessions WHERE id = $1', [parsed.sessionId]);
+  clearSessionCookie(res);
+  res.json({ ok: true });
+}));
+
+app.get('/api/auth/me', dbRequired, (req, res) => {
+  if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
+  res.json({ id: req.user.id, email: req.user.email });
+});
+
+// ---- Public share view (read-only, no sign-in) --------------------------
+// Returns one shared car + its parts/plans. Order and tracking refs are
+// withheld from shared views — the owner shares the build, not their
+// order history.
+app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT id, make, model, year, trim, colour, notes, created_at
+     FROM cars WHERE share_token = $1 AND shared = TRUE`,
+    [req.params.token]
+  );
+  const car = rows[0];
+  if (!car) return res.status(404).json({ error: 'This share link is not available. It may have been turned off.' });
+  const parts = await pool.query(
+    `SELECT id, name, category, price_pence, seller, status,
+            date_ordered, date_delivered, date_fitted, notes, plan_id
+     FROM parts WHERE car_id = $1 ORDER BY created_at DESC, id DESC`, [car.id]);
+  const plans = await pool.query(
+    `SELECT id, title, category, priority, est_cost_pence, target_date, status, notes
+     FROM plans WHERE car_id = $1 ORDER BY created_at ASC, id ASC`, [car.id]);
+  res.json({ car, parts: parts.rows, plans: plans.rows });
+}));
+
+// ---- Cars (owner only) ----------------------------------------------------
+app.get('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    'SELECT * FROM cars WHERE user_id = $1 ORDER BY created_at ASC, id ASC', [req.user.id]);
+  res.json(rows);
+}));
+
+app.post('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const { make, model, year, trim, registration, colour, notes } = req.body || {};
+  if (!make || !model) return res.status(400).json({ error: 'make and model are required' });
+  const { rows } = await pool.query(
+    `INSERT INTO cars (user_id, make, model, year, trim, registration, colour, notes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [req.user.id, String(make).trim(), String(model).trim(), toIntOrNull(year), toStrOrNull(trim), toStrOrNull(registration), toStrOrNull(colour), toStrOrNull(notes)]
+  );
+  res.status(201).json(rows[0]);
+}));
+
+app.patch('/api/cars/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.id);
+  if (!c) return res.status(404).json({ error: 'car not found' });
+  const b = req.body || {};
+  const { rows } = await pool.query(
+    `UPDATE cars SET make = $2, model = $3, year = $4, trim = $5,
+       registration = $6, colour = $7, notes = $8 WHERE id = $1 RETURNING *`,
+    [req.params.id,
+     b.make !== undefined ? String(b.make).trim() : c.make,
+     b.model !== undefined ? String(b.model).trim() : c.model,
+     b.year !== undefined ? toIntOrNull(b.year) : c.year,
+     b.trim !== undefined ? toStrOrNull(b.trim) : c.trim,
+     b.registration !== undefined ? toStrOrNull(b.registration) : c.registration,
+     b.colour !== undefined ? toStrOrNull(b.colour) : c.colour,
+     b.notes !== undefined ? toStrOrNull(b.notes) : c.notes]
+  );
+  res.json(rows[0]);
+}));
+
+app.delete('/api/cars/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.id);
+  if (!c) return res.status(404).json({ error: 'car not found' });
+  await pool.query('DELETE FROM cars WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// ---- Sharing controls (owner only) ---------------------------------------
+app.post('/api/cars/:id/share', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.id);
+  if (!c) return res.status(404).json({ error: 'car not found' });
+  const token = crypto.randomBytes(24).toString('hex');
+  const { rows } = await pool.query(
+    'UPDATE cars SET shared = TRUE, share_token = $2 WHERE id = $1 RETURNING *',
+    [req.params.id, token]
+  );
+  res.json({ shared: true, share_token: rows[0].share_token, share_path: `/share/${token}` });
+}));
+
+app.post('/api/cars/:id/unshare', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.id);
+  if (!c) return res.status(404).json({ error: 'car not found' });
+  await pool.query('UPDATE cars SET shared = FALSE, share_token = NULL WHERE id = $1', [req.params.id]);
+  res.json({ shared: false });
+}));
+
+app.post('/api/cars/:id/regenerate-share', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.id);
+  if (!c) return res.status(404).json({ error: 'car not found' });
+  if (!c.shared) return res.status(400).json({ error: 'Sharing is off for this car. Turn sharing on first.' });
+  const token = crypto.randomBytes(24).toString('hex');
+  const { rows } = await pool.query(
+    'UPDATE cars SET share_token = $2 WHERE id = $1 RETURNING *',
+    [req.params.id, token]
+  );
+  res.json({ shared: true, share_token: rows[0].share_token, share_path: `/share/${token}` });
+}));
+
+// ---- Parts (owner only) ---------------------------------------------------
+app.get('/api/cars/:carId/parts', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'car not found' });
+  const { rows } = await pool.query(
+    'SELECT * FROM parts WHERE car_id = $1 ORDER BY created_at DESC, id DESC', [req.params.carId]);
+  res.json(rows);
+}));
+
+app.post('/api/cars/:carId/parts', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'car not found' });
+  const b = req.body || {};
+  if (!b.name) return res.status(400).json({ error: 'name is required' });
+  if (b.status && !PART_STATUSES.includes(b.status)) return res.status(400).json({ error: 'invalid status' });
+  const status = b.status || 'watching';
+  // A part can only be linked to a plan on this same car.
+  if (b.plan_id) {
+    const plan = await pool.query('SELECT id FROM plans WHERE id = $1 AND car_id = $2', [b.plan_id, req.params.carId]);
+    if (!plan.rows[0]) return res.status(400).json({ error: 'plan not found on this car' });
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO parts (car_id, name, category, price_pence, seller, order_ref, tracking_ref,
+       status, date_ordered, date_delivered, date_fitted, notes, plan_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+    [req.params.carId, String(b.name).trim(), toStrOrNull(b.category), toIntOrNull(b.price_pence),
+     toStrOrNull(b.seller), toStrOrNull(b.order_ref), toStrOrNull(b.tracking_ref), status,
+     toStrOrNull(b.date_ordered), toStrOrNull(b.date_delivered), toStrOrNull(b.date_fitted),
+     toStrOrNull(b.notes), toIntOrNull(b.plan_id)]
+  );
+  res.status(201).json(rows[0]);
+}));
+
+app.patch('/api/parts/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const car = await ownCarForPart(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'part not found' });
+  const cur = await pool.query('SELECT * FROM parts WHERE id = $1', [req.params.id]);
+  const p = cur.rows[0];
+  const status = b.status || p.status;
+  if (!PART_STATUSES.includes(status)) return res.status(400).json({ error: 'invalid status' });
+  if (b.plan_id !== undefined && b.plan_id !== null) {
+    const plan = await pool.query('SELECT id FROM plans WHERE id = $1 AND car_id = $2', [b.plan_id, car.id]);
+    if (!plan.rows[0]) return res.status(400).json({ error: 'plan not found on this car' });
+  }
+  // Stamp the matching date automatically when a status is reached.
+  const dateOrdered = b.date_ordered !== undefined ? toStrOrNull(b.date_ordered)
+    : (status === 'ordered' && !p.date_ordered ? today() : p.date_ordered);
+  const dateDelivered = b.date_delivered !== undefined ? toStrOrNull(b.date_delivered)
+    : (status === 'delivered' && !p.date_delivered ? today() : p.date_delivered);
+  const dateFitted = b.date_fitted !== undefined ? toStrOrNull(b.date_fitted)
+    : (status === 'fitted' && !p.date_fitted ? today() : p.date_fitted);
+  const { rows } = await pool.query(
+    `UPDATE parts SET
+       name = $2, category = $3, price_pence = $4, seller = $5, order_ref = $6,
+       tracking_ref = $7, status = $8, date_ordered = $9, date_delivered = $10,
+       date_fitted = $11, notes = $12, plan_id = $13, updated_at = NOW()
+     WHERE id = $1 RETURNING *`,
+    [req.params.id, b.name !== undefined ? String(b.name).trim() : p.name,
+     b.category !== undefined ? toStrOrNull(b.category) : p.category,
+     b.price_pence !== undefined ? toIntOrNull(b.price_pence) : p.price_pence,
+     b.seller !== undefined ? toStrOrNull(b.seller) : p.seller,
+     b.order_ref !== undefined ? toStrOrNull(b.order_ref) : p.order_ref,
+     b.tracking_ref !== undefined ? toStrOrNull(b.tracking_ref) : p.tracking_ref,
+     status, dateOrdered, dateDelivered, dateFitted,
+     b.notes !== undefined ? toStrOrNull(b.notes) : p.notes,
+     b.plan_id !== undefined ? toIntOrNull(b.plan_id) : p.plan_id]
+  );
+  res.json(rows[0]);
+}));
+
+app.delete('/api/parts/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const car = await ownCarForPart(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'part not found' });
+  await pool.query('DELETE FROM parts WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// ---- Plans (owner only) ---------------------------------------------------
+app.get('/api/cars/:carId/plans', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'car not found' });
+  const { rows } = await pool.query(
+    'SELECT * FROM plans WHERE car_id = $1 ORDER BY created_at ASC, id ASC', [req.params.carId]);
+  res.json(rows);
+}));
+
+app.post('/api/cars/:carId/plans', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'car not found' });
+  const b = req.body || {};
+  if (!b.title) return res.status(400).json({ error: 'title is required' });
+  if (b.status && !PLAN_STATUSES.includes(b.status)) return res.status(400).json({ error: 'invalid status' });
+  const { rows } = await pool.query(
+    `INSERT INTO plans (car_id, title, category, priority, est_cost_pence, target_date, status, notes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [req.params.carId, String(b.title).trim(), toStrOrNull(b.category), b.priority || 'Medium',
+     toIntOrNull(b.est_cost_pence), toStrOrNull(b.target_date), b.status || 'Idea', toStrOrNull(b.notes)]
+  );
+  res.status(201).json(rows[0]);
+}));
+
+app.patch('/api/plans/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const car = await ownCarForPlan(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'plan not found' });
+  const cur = await pool.query('SELECT * FROM plans WHERE id = $1', [req.params.id]);
+  const p = cur.rows[0];
+  if (b.status && !PLAN_STATUSES.includes(b.status)) return res.status(400).json({ error: 'invalid status' });
+  const { rows } = await pool.query(
+    `UPDATE plans SET title = $2, category = $3, priority = $4, est_cost_pence = $5,
+       target_date = $6, status = $7, notes = $8 WHERE id = $1 RETURNING *`,
+    [req.params.id, b.title !== undefined ? String(b.title).trim() : p.title,
+     b.category !== undefined ? toStrOrNull(b.category) : p.category,
+     b.priority !== undefined ? b.priority : p.priority,
+     b.est_cost_pence !== undefined ? toIntOrNull(b.est_cost_pence) : p.est_cost_pence,
+     b.target_date !== undefined ? toStrOrNull(b.target_date) : p.target_date,
+     b.status !== undefined ? b.status : p.status,
+     b.notes !== undefined ? toStrOrNull(b.notes) : p.notes]
+  );
+  res.json(rows[0]);
+}));
+
+app.delete('/api/plans/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const car = await ownCarForPlan(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'plan not found' });
+  await pool.query('DELETE FROM plans WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// ---- Errors / SPA fallback ----------------------------------------------
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ error: 'Server error: ' + err.message });
+});
+
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// ---- Start ---------------------------------------------------------------
+initDb()
+  .then(() => {
+    app.listen(PORT, () => console.log(`Car Mods listening on port ${PORT} (db: ${pool ? 'connected' : 'NOT CONFIGURED'})`));
+  })
+  .catch((err) => {
+    console.error('Failed to initialise database:', err.message);
+    // Still start so the frontend loads and shows the database error clearly.
+    app.listen(PORT, () => console.log(`Car Mods listening on port ${PORT} (db FAILED: ${err.message})`));
+  });

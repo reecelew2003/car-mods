@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Car Mods — track parts &amp; plans for any car</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap row between">
+    <div>
+      <h1>🚗 Car Mods</h1>
+      <p class="tagline">Track parts &amp; plans for any car — your garage is private to you.</p>
+    </div>
+    <div id="user-bar" class="hidden">
+      <span id="user-email" class="muted"></span>
+      <button id="logout-btn" class="btn">Log out</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="db-error" class="error hidden"></div>
+
+  <!-- Sign in / sign up (shown when not signed in) -->
+  <section id="auth-view" class="card hidden">
+    <h2 id="auth-title">Log in</h2>
+    <p class="muted">Your garage is private — only you can see your cars. Sign in to see yours, or create an account to start one.</p>
+    <form id="auth-form" class="form-grid">
+      <input name="email" type="email" placeholder="Email" required autocomplete="email">
+      <input name="password" type="password" placeholder="Password (at least 8 characters)" required autocomplete="current-password" minlength="8">
+      <button class="btn primary span2" type="submit" id="auth-submit">Log in</button>
+    </form>
+    <p id="auth-error" class="error hidden"></p>
+    <p class="muted"><a href="#" id="auth-toggle">No account yet? Create one</a></p>
+  </section>
+
+  <!-- Read-only shared car (shown when opening a /share/<token> link) -->
+  <section id="share-view" class="hidden">
+    <p class="shared-note">🔗 Shared build — read-only. This is someone's car, shared with this link. <a href="/">Log in to see your own garage</a>.</p>
+    <div id="share-content"></div>
+  </section>
+
+  <!-- Owner app (shown when signed in) -->
+  <div id="app-view" class="hidden">
+  <!-- Garage -->
+  <section class="card">
+    <div class="row between">
+      <h2>Garage</h2>
+      <button id="show-add-car" class="btn">+ Add a car</button>
+    </div>
+    <div id="car-list" class="car-strip"></div>
+    <form id="add-car-form" class="form-grid hidden">
+      <input name="make" placeholder="Make (e.g. Volkswagen)" required>
+      <input name="model" placeholder="Model (e.g. Golf GTI)" required>
+      <input name="year" type="number" placeholder="Year" min="1900" max="2100">
+      <input name="trim" placeholder="Trim / spec (e.g. Mk7.5 GTI)">
+      <input name="registration" placeholder="Registration">
+      <input name="colour" placeholder="Colour">
+      <input name="notes" placeholder="Notes" class="span2">
+      <button class="btn primary span2" type="submit">Add car</button>
+    </form>
+  </section>
+
+  <div id="car-detail" class="hidden">
+    <!-- Spec plate -->
+    <section class="card spec">
+      <div class="row between">
+        <div>
+          <h2 id="spec-title"></h2>
+          <p id="spec-meta" class="muted"></p>
+          <p id="spec-notes" class="muted"></p>
+        </div>
+        <div class="row">
+          <button id="share-car" class="btn">Share car</button>
+          <button id="edit-car" class="btn">Edit car</button>
+          <button id="delete-car" class="btn danger">Delete car</button>
+        </div>
+      </div>
+      <div id="share-panel" class="hidden">
+        <p class="muted">Share this car read-only: anyone with the link can view this car, its parts and plans, without signing in. They can't edit anything, and they can't see your other cars.</p>
+        <div id="share-on" class="hidden">
+          <input id="share-link" readonly>
+          <div class="row">
+            <button id="copy-share-link" class="btn">Copy link</button>
+            <button id="regenerate-share-link" class="btn">New link</button>
+            <button id="stop-sharing" class="btn danger">Stop sharing</button>
+          </div>
+        </div>
+        <div id="share-off">
+          <p class="muted">Sharing is off for this car.</p>
+          <button id="start-sharing" class="btn primary">Turn sharing on</button>
+        </div>
+      </div>
+      <form id="edit-car-form" class="form-grid hidden">
+        <input name="make" placeholder="Make" required>
+        <input name="model" placeholder="Model" required>
+        <input name="year" type="number" placeholder="Year" min="1900" max="2100">
+        <input name="trim" placeholder="Trim / spec">
+        <input name="registration" placeholder="Registration">
+        <input name="colour" placeholder="Colour">
+        <input name="notes" placeholder="Notes" class="span2">
+        <button class="btn primary span2" type="submit">Save car</button>
+      </form>
+      <div class="totals">
+        <div class="total"><span class="total-num" id="total-spent">£0</span><span class="total-label">Spent so far</span></div>
+        <div class="total"><span class="total-num" id="total-fitted">0</span><span class="total-label">Parts fitted</span></div>
+        <div class="total"><span class="total-num" id="total-planned">£0</span><span class="total-label">Planned estimate</span></div>
+        <div class="total"><span class="total-num" id="total-next">—</span><span class="total-label">Next mod up</span></div>
+      </div>
+    </section>
+
+    <!-- Tabs -->
+    <nav class="tabs">
+      <button data-tab="parts" class="tab active">Parts tracker</button>
+      <button data-tab="plans" class="tab">Mod plans</button>
+      <button data-tab="finder" class="tab">Parts finder</button>
+    </nav>
+
+    <!-- Parts -->
+    <section id="tab-parts" class="card tabpane">
+      <div class="row between">
+        <h3>Parts</h3>
+        <button id="show-add-part" class="btn">+ Add a part</button>
+      </div>
+      <form id="add-part-form" class="form-grid hidden">
+        <input name="name" placeholder="Part name" required>
+        <select name="category">
+          <option value="">Category…</option>
+          <option>Engine</option><option>Suspension</option><option>Brakes</option>
+          <option>Wheels &amp; tyres</option><option>Exhaust</option><option>Intake</option>
+          <option>Exterior</option><option>Interior</option><option>Drivetrain</option>
+          <option>Electrical</option><option>Diagnostics</option><option>Other</option>
+        </select>
+        <input name="price" type="number" min="0" step="0.01" placeholder="Price (£)">
+        <input name="seller" placeholder="Seller">
+        <input name="order_ref" placeholder="Order ref">
+        <input name="tracking_ref" placeholder="Tracking ref">
+        <select name="status">
+          <option value="watching">Watching</option><option value="wanted">Wanted</option>
+          <option value="ordered">Ordered</option><option value="delivered">Delivered</option>
+          <option value="fitted">Fitted</option>
+        </select>
+        <select name="plan_id"><option value="">Link to a plan…</option></select>
+        <input name="notes" placeholder="Notes" class="span2">
+        <button class="btn primary span2" type="submit">Add part</button>
+      </form>
+      <div class="row filters">
+        <input id="part-search" placeholder="Search parts…">
+        <select id="part-filter-status">
+          <option value="">All statuses</option>
+          <option value="watching">Watching</option><option value="wanted">Wanted</option>
+          <option value="ordered">Ordered</option><option value="delivered">Delivered</option>
+          <option value="fitted">Fitted</option>
+        </select>
+        <select id="part-filter-category"><option value="">All categories</option></select>
+      </div>
+      <div id="part-list"></div>
+    </section>
+
+    <!-- Plans -->
+    <section id="tab-plans" class="card tabpane hidden">
+      <div class="row between">
+        <h3>Mod plans</h3>
+        <button id="show-add-plan" class="btn">+ Add a plan</button>
+      </div>
+      <form id="add-plan-form" class="form-grid hidden">
+        <input name="title" placeholder="Plan title" required>
+        <select name="category">
+          <option value="">Category…</option>
+          <option>Engine</option><option>Suspension</option><option>Brakes</option>
+          <option>Wheels &amp; tyres</option><option>Exhaust</option><option>Intake</option>
+          <option>Exterior</option><option>Interior</option><option>Drivetrain</option>
+          <option>Electrical</option><option>Other</option>
+        </select>
+        <select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select>
+        <input name="est_cost" type="number" min="0" step="0.01" placeholder="Estimated cost (£)">
+        <input name="target_date" type="date" placeholder="Target date">
+        <select name="status">
+          <option>Idea</option><option>Researching</option><option>Ready to buy</option>
+          <option>In progress</option><option>Done</option>
+        </select>
+        <input name="notes" placeholder="Notes" class="span2">
+        <button class="btn primary span2" type="submit">Add plan</button>
+      </form>
+      <div id="plan-list"></div>
+    </section>
+
+    <!-- Finder -->
+    <section id="tab-finder" class="card tabpane hidden">
+      <h3>Parts finder</h3>
+      <p class="muted">No listings are stored here — this builds a search on eBay UK and Google Shopping from what you type. Prices come from the seller's own page; nothing here is a quoted price.</p>
+      <div class="form-grid">
+        <input id="finder-part" placeholder="Part name (e.g. coilovers)">
+        <input id="finder-car-text" placeholder="Car (optional, e.g. Golf GTI Mk7)">
+        <button id="finder-by-part" class="btn primary">Search by part</button>
+      </div>
+      <h4>Or browse by car</h4>
+      <div id="finder-chips" class="chips"></div>
+      <div id="finder-results"></div>
+    </section>
+  </div>
+
+  <p id="empty-state" class="muted">No cars yet — add your first car above.</p>
+  </div>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>
