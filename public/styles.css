@@ -109,6 +109,14 @@ input:focus, select:focus, textarea:focus {
   box-shadow:0 0 0 3px rgba(255,122,24,.3);
 }
 .form-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+/* My Profile: labelled social-link fields in the form grid */
+#socials-form label { display:block; font-size:13px; color:var(--muted); }
+#socials-form label input { margin-top:6px; }
+#socials-form .span2 { margin-top:2px; }
+/* Social links shown on public profiles and the My Profile preview */
+.social-links { flex-wrap:wrap; gap:8px; margin:8px 0 4px; }
+#profile-view h3 { margin-top:18px; }
+#profile-preview h3 { margin-top:4px; }
 /* Registration lookup row at the top of the Add Car form */
 .reg-lookup label { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
 .reg-lookup input { flex:1; min-width:0; text-transform:uppercase; }

@@ -638,6 +638,7 @@ function showAuth() {
   $('#app-view').classList.add('hidden');
   $('#share-view').classList.add('hidden');
   $('#admin-view').classList.add('hidden');
+  $('#profile-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   closeUserMenu();
   closeCommunityMenu();
@@ -659,6 +660,7 @@ function showApp(user) {
   $('#auth-view').classList.add('hidden');
   $('#share-view').classList.add('hidden');
   $('#admin-view').classList.add('hidden');
+  $('#profile-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -1234,23 +1236,7 @@ async function loadUserProfile(username) {
   try {
     const data = await api('/api/users/' + encodeURIComponent(username));
     if (status) status.textContent = '';
-    const builds = data.shared_builds || [];
-    profileBox.innerHTML = `
-      <h3>@${esc(data.username)}</h3>
-      ${builds.length ? builds.map((b) => {
-        const title = [b.year, b.make, b.model, b.trim].filter(Boolean).join(' ');
-        return `<div class="part">
-          <div class="row between"><h4>${b.cover_photo_id ? `<img class="car-thumb" src="/api/photos/${b.cover_photo_id}" alt=""> ` : ''}${esc(title)}</h4><span>${b.fitted_count} fitted · ${b.parts_count} parts</span></div>
-          <div class="meta">${[fullEngineType(b.engine_type, b.induction), powerLabel(b.power_ps), b.colour].filter(Boolean).map(esc).join(' · ')}</div>
-          <div class="meta">👥 <span data-follower-count="${b.id}">${b.follower_count}</span> follower${b.follower_count === 1 ? '' : 's'}</div>
-          <div class="row">
-            <a class="btn small primary" href="${esc(b.share_path)}" target="_blank" rel="noopener">Open build</a>
-            ${currentUser && currentUser.username === data.username
-              ? '<span class="muted">Your build — it’s already in your garage.</span>'
-              : `<button class="btn small" data-profile-follow="${b.id}" type="button">${b.following ? '✓ Following — tap to unfollow' : 'Follow this build'}</button>`}
-          </div>
-        </div>`;
-      }).join('') : `<p class="muted">@${esc(data.username)} hasn’t shared any builds yet.</p>`}`;
+    profileBox.innerHTML = publicProfileHtml(data, false);
     profileBox.querySelectorAll('[data-profile-follow]').forEach((btn) => {
       btn.onclick = async () => {
         const carId = btn.dataset.profileFollow;
@@ -1270,6 +1256,123 @@ async function loadUserProfile(username) {
     profileBox.innerHTML = `<p class="muted">${esc(e.message || 'No user found.')}</p>`;
   }
 }
+
+// Social links as clickable buttons, opening in a new tab. Only
+// links the user set are in the data — the server stores them as
+// normalised https URLs, and nothing else (never an email) is ever
+// in a public profile, so it cannot be shown here either.
+const SOCIAL_LABELS = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube', facebook: 'Facebook', x: 'X (Twitter)', website: 'Website' };
+const SOCIAL_ORDER = ['instagram', 'tiktok', 'youtube', 'facebook', 'x', 'website'];
+function socialLinksHtml(socials) {
+  const set = SOCIAL_ORDER.filter((p) => socials && socials[p]);
+  if (!set.length) return '<p class="muted">No social links added yet.</p>';
+  return '<div class="row social-links">' + set.map((p) =>
+    `<a class="btn small" href="${esc(socials[p])}" target="_blank" rel="noopener">${esc(SOCIAL_LABELS[p])}</a>`).join('') + '</div>';
+}
+
+// Shared rendering for a public profile: @username, social links and
+// shared builds. Used by the Find-a-user profile view and by the
+// My Profile preview (preview: true hides the Follow buttons —
+// it is your own profile).
+function publicProfileHtml(data, preview) {
+  const builds = data.shared_builds || [];
+  return `
+    <h3>@${esc(data.username)}</h3>
+    ${socialLinksHtml(data.socials)}
+    ${builds.length ? builds.map((b) => {
+      const title = [b.year, b.make, b.model, b.trim].filter(Boolean).join(' ');
+      return `<div class="part">
+        <div class="row between"><h4>${b.cover_photo_id ? `<img class="car-thumb" src="/api/photos/${b.cover_photo_id}" alt=""> ` : ''}${esc(title)}</h4><span>${b.fitted_count} fitted · ${b.parts_count} parts</span></div>
+        <div class="meta">${[fullEngineType(b.engine_type, b.induction), powerLabel(b.power_ps), b.colour].filter(Boolean).map(esc).join(' · ')}</div>
+        <div class="meta">👥 <span data-follower-count="${b.id}">${b.follower_count}</span> follower${b.follower_count === 1 ? '' : 's'}</div>
+        <div class="row">
+          <a class="btn small primary" href="${esc(b.share_path)}" target="_blank" rel="noopener">Open build</a>
+          ${preview || (currentUser && currentUser.username === data.username)
+            ? '<span class="muted">Your build — it’s already in your garage.</span>'
+            : `<button class="btn small" data-profile-follow="${b.id}" type="button">${b.following ? '✓ Following — tap to unfollow' : 'Follow this build'}</button>`}
+        </div>
+      </div>`;
+    }).join('') : `<p class="muted">@${esc(data.username)} hasn’t shared any builds yet.</p>`}`;
+}
+
+// ---- My Profile (/profile) ------------------------------------------------
+// The signed-in user's own profile page: their @username, their
+// social links (add / edit / remove, saved with PATCH
+// /api/auth/profile) and a live preview of how their public profile
+// looks to other users. Only their own links can be changed here —
+// the server updates the signed-in user's row only.
+function showProfileView(user) {
+  currentUser = user;
+  $('#auth-view').classList.add('hidden');
+  $('#share-view').classList.add('hidden');
+  $('#admin-view').classList.add('hidden');
+  $('#app-view').classList.add('hidden');
+  $('#profile-view').classList.remove('hidden');
+  $('#user-bar').classList.remove('hidden');
+  setUserIdentity(user);
+  closeUserMenu();
+  closeCommunityMenu();
+  $('#admin-link').classList.toggle('hidden', !user.is_admin);
+  loadProfilePage(user);
+}
+
+function fillSocialsForm(socials) {
+  for (const p of SOCIAL_ORDER) {
+    const input = $('#social-' + p);
+    if (input) input.value = (socials && socials[p]) || '';
+  }
+}
+
+function loadProfilePage(user) {
+  const line = $('#profile-username-line');
+  if (line) {
+    line.innerHTML = user.username
+      ? `You’re <strong>@${esc(user.username)}</strong> — your username is permanent and can’t be changed.`
+      : 'You haven’t picked a username yet — pick one in the account menu to get a public profile others can find.';
+  }
+  fillSocialsForm(user.socials || {});
+  renderProfilePreview(user);
+}
+
+async function renderProfilePreview(user) {
+  const box = $('#profile-preview');
+  if (!box) return;
+  if (!user.username) {
+    box.innerHTML = '<p class="muted">Pick a username first — your public profile appears here once you have one.</p>';
+    return;
+  }
+  box.innerHTML = '<p class="muted">Loading preview…</p>';
+  try {
+    const data = await api('/api/users/' + encodeURIComponent(user.username));
+    box.innerHTML = publicProfileHtml(data, true);
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Preview could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
+async function saveSocials(e) {
+  if (e) e.preventDefault();
+  const status = $('#socials-status');
+  const socials = {};
+  for (const p of SOCIAL_ORDER) {
+    const input = $('#social-' + p);
+    socials[p] = input ? input.value.trim() : '';
+  }
+  if (status) status.textContent = 'Saving…';
+  try {
+    const user = await api('/api/auth/profile', 'PATCH', { socials });
+    currentUser = user;
+    // Refill the form with the normalised URLs the server stored,
+    // so what is shown is exactly what other users will see.
+    fillSocialsForm(user.socials || {});
+    if (status) status.textContent = 'Social links saved.';
+    renderProfilePreview(user);
+  } catch (err) {
+    if (status) status.textContent = err.message;
+  }
+}
+const socialsForm = $('#socials-form');
+if (socialsForm) socialsForm.addEventListener('submit', saveSocials);
 
 const userLookupBtn = $('#user-lookup-btn');
 if (userLookupBtn) userLookupBtn.onclick = searchUsers;
@@ -1905,6 +2008,7 @@ async function loadAdmin() {
 async function loadShare(token) {
   $('#auth-view').classList.add('hidden');
   $('#app-view').classList.add('hidden');
+  $('#profile-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   const view = $('#share-view');
   view.classList.remove('hidden');
@@ -2198,6 +2302,15 @@ $('#finder-by-part').onclick = () => {
       closeUserMenu();
       $('#admin-link').classList.toggle('hidden', !user.is_admin);
       loadAdmin();
+    } catch (e) {
+      showAuth();
+    }
+    return;
+  }
+  if (location.pathname === '/profile') {
+    try {
+      const user = await api('/api/auth/me');
+      showProfileView(user);
     } catch (e) {
       showAuth();
     }

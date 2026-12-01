@@ -59,6 +59,7 @@
             <p id="username-set" class="hidden"><strong id="username-set-value"></strong> — permanent, it can’t be changed.</p>
             <p id="username-status" class="muted">3–20 characters, letters, numbers and underscores. Shown publicly as @username on shared builds — your email is never shown to other users. <strong>This is permanent — once you save a username, you can’t change it later.</strong></p>
           </div>
+          <a id="profile-link" class="btn" href="/profile" role="menuitem">My profile</a>
           <a id="admin-link" class="btn hidden" href="/admin" role="menuitem">Admin</a>
           <button id="logout-btn" class="btn danger" type="button" role="menuitem">Log out</button>
         </div>
@@ -121,6 +122,31 @@
         <div id="admin-feedback"><p class="muted">Loading…</p></div>
       </div>
     </div>
+  </section>
+
+  <!-- My Profile (shown at /profile, signed in) -->
+  <section id="profile-view" class="card hidden">
+    <div class="row between">
+      <h2>👤 My profile</h2>
+      <a class="btn" href="/">Back to garage</a>
+    </div>
+    <p class="muted">This is your public profile — what other signed-in users see when they look you up. Only your @username, your shared builds and the social links you add here are shown. Your email is never shown.</p>
+    <p id="profile-username-line"></p>
+    <h3>Social links</h3>
+    <p class="muted">Add a link for each place people can find you. Type your @handle (e.g. @yourname) or paste a full link — either works. Leave a field blank to remove that link.</p>
+    <form id="socials-form" class="form-grid">
+      <label>Instagram<input id="social-instagram" placeholder="@username or instagram.com/username" autocomplete="off"></label>
+      <label>TikTok<input id="social-tiktok" placeholder="@username or tiktok.com/@username" autocomplete="off"></label>
+      <label>YouTube<input id="social-youtube" placeholder="@username or youtube.com/@username" autocomplete="off"></label>
+      <label>Facebook<input id="social-facebook" placeholder="username or facebook.com/username" autocomplete="off"></label>
+      <label>X (Twitter)<input id="social-x" placeholder="@username or x.com/username" autocomplete="off"></label>
+      <label>Website<input id="social-website" placeholder="https://example.com" autocomplete="off"></label>
+      <button class="btn primary span2" type="submit" id="save-socials-btn">Save social links</button>
+    </form>
+    <p id="socials-status" class="muted"></p>
+    <h3>Preview — how others see you</h3>
+    <p class="muted">A preview of your public profile, exactly as it appears to other users who look you up.</p>
+    <div id="profile-preview"><p class="muted">Loading…</p></div>
   </section>
 
   <!-- Owner app (shown when signed in) -->

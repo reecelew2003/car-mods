@@ -62,7 +62,18 @@
 // only) finds a user by @username and shows their public profile:
 // @username plus their currently shared builds only — never private
 // cars, emails or user_ids, and capped / rate-limited so it cannot
-// be used to enumerate users.
+// be used to enumerate users. A user's public profile also shows
+// the social links they chose to add on their My Profile page
+// (GET /api/users/:username returns them as `socials`) — only links
+// they set, never their email.
+//
+// Social links (My Profile): each user can add links for Instagram,
+// TikTok, YouTube, Facebook, X (Twitter) and a personal Website,
+// stored as JSONB on users.social_links. The server normalises
+// every link to a safe https URL (see normalizeSocialLink) and
+// rejects javascript:/data:/non-http(s) schemes, so a stored link
+// can always be rendered as a plain <a href>. PATCH
+// /api/auth/profile updates them for the signed-in user only.
 //
 // Photos: the owner of a car can add photos to a build (`car_photos`
 // table, stored as bytea in Postgres — Railway's disk is ephemeral,
@@ -294,6 +305,7 @@ async function initDb() {
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS social_links JSONB NOT NULL DEFAULT '{}'::jsonb;
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower
       ON users (lower(username)) WHERE username IS NOT NULL;
     ALTER TABLE visits ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
@@ -368,6 +380,119 @@ async function usernameTaken(username, exceptUserId) {
     [username, exceptUserId || -1]);
   return !!rows[0];
 }
+
+// ---- Social links (My Profile) ------------------------------------------
+// A user's public social links, stored as JSONB on users.social_links:
+// { instagram: "https://www.instagram.com/name", youtube: "...", ... }.
+// Only links the user set are stored; an empty value removes a link.
+// The server normalises every link to a safe https URL and rejects
+// anything else, so the frontend can render a stored link as a plain
+// <a href> without re-validating: no javascript:/data:/non-http(s)
+// scheme can ever be stored.
+const SOCIAL_PLATFORMS = {
+  instagram: { label: 'Instagram', domains: ['instagram.com', 'www.instagram.com'], handleBase: 'https://www.instagram.com/' },
+  tiktok: { label: 'TikTok', domains: ['tiktok.com', 'www.tiktok.com'], handleBase: 'https://www.tiktok.com/@' },
+  youtube: { label: 'YouTube', domains: ['youtube.com', 'www.youtube.com', 'youtu.be'], handleBase: 'https://www.youtube.com/@' },
+  facebook: { label: 'Facebook', domains: ['facebook.com', 'www.facebook.com'], handleBase: 'https://www.facebook.com/' },
+  x: { label: 'X (Twitter)', domains: ['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com'], handleBase: 'https://x.com/' },
+  website: { label: 'Website', domains: null, handleBase: null },
+};
+const SOCIAL_ORDER = Object.keys(SOCIAL_PLATFORMS);
+const SOCIAL_HANDLE_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,59}$/;
+const MAX_SOCIAL_RAW = 500;
+
+// Normalise one raw social-link value to a safe https URL for that
+// platform. Accepts a handle ("@name"), a bare domain
+// ("instagram.com/name") or a full http(s) URL. Returns the
+// normalised URL, null for an empty value (remove the link), or
+// undefined when the value is invalid.
+function normalizeSocialLink(platform, raw) {
+  if (raw === '' || raw === null || raw === undefined) return null;
+  if (typeof raw !== 'string') return undefined;
+  const value = raw.trim();
+  if (!value) return null;
+  if (value.length > MAX_SOCIAL_RAW) return undefined;
+  if (/[\s\x00-\x1f\x7f]/.test(value)) return undefined;
+  const cfg = SOCIAL_PLATFORMS[platform];
+  if (!cfg) return undefined;
+  // A scheme that is not http(s) — javascript:, data:, ftp:, … — is
+  // rejected outright, never stored.
+  const schemeMatch = value.match(/^([A-Za-z][A-Za-z0-9+.-]*):/);
+  if (schemeMatch && !/^https?$/i.test(schemeMatch[1])) return undefined;
+  // Handle: "@name" (platforms only — a website has no handle).
+  if (value.startsWith('@')) {
+    if (!cfg.handleBase) return undefined;
+    const handle = value.slice(1);
+    if (!SOCIAL_HANDLE_RE.test(handle)) return undefined;
+    return cfg.handleBase + handle;
+  }
+  // Full URL or bare domain — a bare domain gets https:// prepended.
+  let url;
+  try {
+    url = new URL(/^https?:\/\//i.test(value) ? value : 'https://' + value);
+  } catch (e) {
+    return undefined;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+  if (url.username || url.password) return undefined;
+  const host = url.hostname.toLowerCase();
+  if (!host) return undefined;
+  if (cfg.domains) {
+    // A platform link must point at that platform, and at a profile
+    // path — a bare instagram.com is not a profile link.
+    if (!cfg.domains.includes(host)) return undefined;
+    if (!url.pathname || url.pathname === '/') return undefined;
+  } else {
+    // A website can point anywhere, but it needs a real host.
+    if (!host.includes('.')) return undefined;
+  }
+  url.protocol = 'https:';
+  const normalised = url.href;
+  if (normalised.length > 2048) return undefined;
+  return normalised;
+}
+
+// Validates a whole { platform: value, ... } object from the client.
+// Returns { ok: true, changes } where each provided platform maps
+// to its normalised URL, or null when the value was empty (remove
+// that link) — or { ok: false, error } for the first bad value.
+// Unknown platforms and non-object values are rejected. Platforms
+// the client does not mention are not in `changes` at all, so a
+// partial update merges into the links already stored instead of
+// wiping them.
+function parseSocialLinks(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, error: 'Social links must be an object, e.g. { "instagram": "@name" }.' };
+  }
+  const changes = {};
+  for (const [platform, raw] of Object.entries(value)) {
+    const cfg = SOCIAL_PLATFORMS[platform];
+    if (!cfg) return { ok: false, error: `Unknown social platform: ${platform}.` };
+    const normalised = normalizeSocialLink(platform, raw);
+    if (normalised === undefined) {
+      const hint = cfg.domains
+        ? `use @username, ${cfg.domains[0]}/username or a full https link`
+        : 'use a full https address, e.g. https://example.com';
+      return { ok: false, error: `That ${cfg.label} link doesn’t look right — ${hint}.` };
+    }
+    changes[platform] = normalised;
+  }
+  return { ok: true, changes };
+}
+
+// Defence in depth for links read back from the database: only
+// platform keys with a plain https URL are ever returned, so a
+// hand-edited row can never smuggle a javascript: link (or an
+// unknown platform) into a response.
+function cleanStoredSocials(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [platform, url] of Object.entries(raw)) {
+    if (SOCIAL_PLATFORMS[platform] && typeof url === 'string'
+      && url.startsWith('https://') && url.length <= 2048) out[platform] = url;
+  }
+  return out;
+}
 // Public display name for a user: @username when set, otherwise the
 // email. Only ever used where the viewer is allowed to see it —
 // share views and Following lists show @username only (never email).
@@ -429,12 +554,12 @@ async function loadSession(req, res, next) {
   if (parsed && pool) {
     try {
       const { rows } = await pool.query(
-        `SELECT s.user_id, u.id, u.email, u.username, u.is_admin FROM sessions s
+        `SELECT s.user_id, u.id, u.email, u.username, u.social_links, u.is_admin FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.id = $1 AND s.token_hash = $2 AND s.expires_at > NOW()`,
         [parsed.sessionId, sha256(parsed.token)]
       );
-      if (rows[0]) req.user = { id: rows[0].id, email: rows[0].email, username: rows[0].username || null, is_admin: !!rows[0].is_admin };
+      if (rows[0]) req.user = { id: rows[0].id, email: rows[0].email, username: rows[0].username || null, socials: cleanStoredSocials(rows[0].social_links), is_admin: !!rows[0].is_admin };
     } catch (e) {
       console.error('Session lookup failed:', e.message);
     }
@@ -1200,7 +1325,7 @@ app.post('/api/auth/signup', dbRequired, asyncHandler(async (req, res) => {
   );
   const user = rows[0];
   await createSession(res, req, user.id);
-  res.status(201).json({ id: user.id, email: user.email, username: user.username || null, is_admin: isAdminUser(user) });
+  res.status(201).json({ id: user.id, email: user.email, username: user.username || null, socials: {}, is_admin: isAdminUser(user) });
 }));
 
 app.post('/api/auth/login', dbRequired, asyncHandler(async (req, res) => {
@@ -1215,7 +1340,7 @@ app.post('/api/auth/login', dbRequired, asyncHandler(async (req, res) => {
     return res.status(401).json({ error: 'Email or password is incorrect.' });
   }
   await createSession(res, req, user.id);
-  res.json({ id: user.id, email: user.email, username: user.username || null, is_admin: isAdminUser(user) });
+  res.json({ id: user.id, email: user.email, username: user.username || null, socials: cleanStoredSocials(user.social_links), is_admin: isAdminUser(user) });
 }));
 
 app.post('/api/auth/logout', dbRequired, asyncHandler(async (req, res) => {
@@ -1227,10 +1352,10 @@ app.post('/api/auth/logout', dbRequired, asyncHandler(async (req, res) => {
 
 app.get('/api/auth/me', dbRequired, (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
-  res.json({ id: req.user.id, email: req.user.email, username: req.user.username || null, is_admin: isAdminUser(req.user) });
+  res.json({ id: req.user.id, email: req.user.email, username: req.user.username || null, socials: req.user.socials || {}, is_admin: isAdminUser(req.user) });
 });
 
-// ---- Profile: set username (once, permanently) ---------------------------
+// ---- Profile: set username (once, permanently) + social links ----------
 // Signed-in user only. Username is optional — existing users without
 // one keep working and are never locked out; this endpoint lets them
 // pick one for the first time. Once a username is set it is
@@ -1242,31 +1367,74 @@ app.get('/api/auth/me', dbRequired, (req, res) => {
 // 409 with "Username is permanent once set" for any attempt to
 // change or clear an existing username. Re-sending the same
 // username is a no-op and returns the user unchanged.
+//
+// The same endpoint also manages the user's own social links: send
+// `socials` as { platform: value, ... } — a handle ("@name"), a bare
+// domain ("instagram.com/name") or a full http(s) URL per platform;
+// an empty value removes that link. Every value is normalised
+// server-side to a safe https URL (see parseSocialLinks) and a bad
+// value is a 400 for the whole request — nothing is half-saved. The
+// username lock and the social links are independent: sending only
+// `socials` never trips the permanence check, and sending only
+// `username` leaves the social links untouched. Only the signed-in
+// user's own row is ever updated — there is no way to touch
+// another user's links.
 app.patch('/api/auth/profile', dbRequired, requireAuth, asyncHandler(async (req, res) => {
-  const cleanUsername = parseUsername((req.body || {}).username);
-  if (cleanUsername === undefined) {
-    return res.status(400).json({ error: 'Username must be 3–20 characters, letters, numbers and underscores only.' });
-  }
-  // Read the current username from the database (not the session
-  // snapshot) so a stale session can never bypass the lock.
+  const body = req.body || {};
+  const hasUsername = Object.prototype.hasOwnProperty.call(body, 'username');
+  const hasSocials = Object.prototype.hasOwnProperty.call(body, 'socials');
+  // Read the current username + social links from the database (not
+  // the session snapshot) so a stale session can never bypass the lock.
   const { rows: currentRows } = await pool.query(
-    'SELECT username FROM users WHERE id = $1', [req.user.id]);
+    'SELECT username, social_links FROM users WHERE id = $1', [req.user.id]);
   const existingUsername = currentRows[0] ? currentRows[0].username : null;
-  if (existingUsername) {
-    if (cleanUsername && cleanUsername === String(existingUsername).toLowerCase()) {
-      return res.json({ id: req.user.id, email: req.user.email, username: existingUsername, is_admin: isAdminUser(req.user) });
+  const currentSocials = cleanStoredSocials(currentRows[0] ? currentRows[0].social_links : null);
+
+  // Username: only touched when the client actually sends one, so a
+  // social-links-only update never trips the permanence check.
+  let newUsername = existingUsername;
+  if (hasUsername) {
+    const cleanUsername = parseUsername(body.username);
+    if (cleanUsername === undefined) {
+      return res.status(400).json({ error: 'Username must be 3–20 characters, letters, numbers and underscores only.' });
     }
-    return res.status(409).json({ error: 'Username is permanent once set — it can’t be changed or removed.' });
+    if (existingUsername) {
+      if (cleanUsername && cleanUsername === String(existingUsername).toLowerCase()) {
+        // Re-sending the same username is a no-op.
+      } else {
+        return res.status(409).json({ error: 'Username is permanent once set — it can’t be changed or removed.' });
+      }
+    } else {
+      if (cleanUsername && await usernameTaken(cleanUsername, req.user.id)) {
+        return res.status(409).json({ error: 'That username is already taken — pick another one.' });
+      }
+      newUsername = cleanUsername;
+    }
   }
-  if (cleanUsername && await usernameTaken(cleanUsername, req.user.id)) {
-    return res.status(409).json({ error: 'That username is already taken — pick another one.' });
+
+  // Social links: only touched when the client sends them. Each
+  // value is normalised server-side to a safe https URL (see
+  // parseSocialLinks); a bad value is a 400 for the whole request,
+  // so nothing is half-saved. Changes merge into the links already
+  // stored — a platform the client does not mention is left alone,
+  // and an empty value removes that one link.
+  let newSocials = currentSocials;
+  if (hasSocials) {
+    const parsed = parseSocialLinks(body.socials);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+    newSocials = { ...currentSocials };
+    for (const [platform, url] of Object.entries(parsed.changes)) {
+      if (url === null) delete newSocials[platform];
+      else newSocials[platform] = url;
+    }
   }
+
   const { rows } = await pool.query(
-    'UPDATE users SET username = $2 WHERE id = $1 RETURNING id, email, username, is_admin',
-    [req.user.id, cleanUsername]
+    'UPDATE users SET username = $2, social_links = $3 WHERE id = $1 RETURNING id, email, username, is_admin',
+    [req.user.id, newUsername, JSON.stringify(newSocials)]
   );
   const user = rows[0];
-  res.json({ id: user.id, email: user.email, username: user.username || null, is_admin: isAdminUser(user) });
+  res.json({ id: user.id, email: user.email, username: user.username || null, socials: newSocials, is_admin: isAdminUser(user) });
 }));
 
 // ---- Public share view (read-only, no sign-in) --------------------------
@@ -1415,7 +1583,8 @@ app.get('/api/cars/:id/followers', dbRequired, requireAuth, asyncHandler(async (
 
 // ---- User lookup: find a user by @username, view their public profile --
 // Signed-in only. Lookup is by username only — never by email — and
-// returns only public info: the @username and their currently shared
+// returns only public info: the @username, the social links they
+// chose to add on their My Profile page, and their currently shared
 // builds (with fitted / follower counts and a share link). Private /
 // unshared cars, emails, user_ids, maintenance, costs and order
 // details are never returned. Search needs at least 2 characters, is
@@ -1459,9 +1628,10 @@ app.get('/api/users/:username', dbRequired, requireAuth, asyncHandler(async (req
   const username = cleanLookupQuery(req.params.username);
   if (!username || parseUsername(username) === undefined) return res.status(404).json({ error: 'No user found.' });
   const { rows } = await pool.query(
-    'SELECT username FROM users WHERE lower(username) = $1', [username]);
+    'SELECT username, social_links FROM users WHERE lower(username) = $1', [username]);
   if (!rows[0]) return res.status(404).json({ error: 'No user found.' });
   const found = rows[0].username;
+  const socials = cleanStoredSocials(rows[0].social_links);
   const { rows: builds } = await pool.query(
     `SELECT c.id, c.make, c.model, c.year, c.trim, c.engine_type, c.induction, c.power_ps,
             c.colour, c.share_token, c.created_at,
@@ -1475,9 +1645,12 @@ app.get('/api/users/:username', dbRequired, requireAuth, asyncHandler(async (req
      ORDER BY c.created_at DESC, c.id DESC`,
     [username, req.user.id]);
   // Only shared builds, with a share link — never private cars, and
-  // never the owner's email or user_id.
+  // never the owner's email or user_id. Social links are the ones
+  // the user chose to add on their My Profile page — only links
+  // they set are included.
   res.json({
     username: found,
+    socials,
     shared_builds: builds.map(({ share_token, ...b }) => ({
       ...b,
       share_path: share_token ? `/share/${share_token}` : null,
