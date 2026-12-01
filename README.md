@@ -103,15 +103,19 @@ Car Mods app, rebuilt as standalone deployable code.
   the car's notes if the notes box is empty. Without a DVLA key the
   lookup button says a key is needed instead of guessing. See
   "Registration lookup" below for how to get a key.
-- **Engine type and turbo options filter searches.** When a car has an engine type set,
+- **Engine type, turbo options and power (PS) filter searches.** When a car has an engine type set,
   part-finder searches for that car include it (e.g. "2014 Ford Fiesta
-  ST 1.6 Turbo Petrol coilovers"), and the Similar cars tab includes it in
+  ST 1.6 Turbo Petrol 350 PS coilovers"), and the Similar cars tab includes it in
   its eBay and Facebook Marketplace searches, so results are filtered
   to that exact engine instead of the model in general. The engine is
   recorded as size + fuel (e.g. "1.6 Petrol") plus a separate
   Turbo / induction choice — Naturally aspirated, Turbo, Twin-turbo,
   Supercharged or Twincharged — so "1.6 Petrol" + "Turbo" becomes
-  "1.6 Turbo Petrol" in searches and on the car's spec plate. Cars
+  "1.6 Turbo Petrol" in searches and on the car's spec plate. Power is
+  a separate optional number field — type your engine's exact PS
+  (e.g. 350), so two engines with the same size but different outputs
+  are told apart; PS is only ever what you entered, never guessed, and
+  cars with no PS set search exactly as before. Cars
   with no engine or induction set search exactly as before, and
   Naturally aspirated adds nothing to the label. AutoTrader's
   search URL has no engine filter, so its link does not include the
@@ -263,14 +267,16 @@ vehicle, and it never scrapes a reg-check website.
   Other, message, optional contact) from the top bar; the admin reads
   it in the admin panel — see "Feedback" above.
 - **Garage:** add multiple cars (make, model, year, trim/spec, engine type,
-  turbo / induction, registration, colour, notes), switch between them, edit and delete.
+  turbo / induction, power (PS), registration, colour, notes), switch between them, edit and delete.
   Make, model, year, engine type and turbo / induction are dropdowns: pick a common make,
   then a model for that make, then a year (1990 to the current year),
   an engine type (size + fuel, e.g. "1.6 Petrol", or "Electric") and
   a turbo / induction option (Naturally aspirated, Turbo, Twin-turbo,
   Supercharged or Twincharged) — each engine choice with an "Other…"
   option that lets you type your own make, model or
-  engine instead (e.g. "1.6 EcoBoost Petrol"). The parts finder's
+  engine instead (e.g. "1.6 EcoBoost Petrol"). Power is a number
+  field — type the engine's PS (e.g. 350), 1–2000, so engines with
+  the same size but different outputs are told apart. The parts finder's
   by-car picker is a dropdown of your garage cars too.
 - **Spec plate per car:** live totals — spent so far, parts fitted, planned
   estimate, next mod up.

@@ -65,6 +65,12 @@ const fullEngineType = (engineType, induction) => {
   const fuel = words.pop();
   return [...words, ind, fuel].join(' ');
 };
+// Power label, mirroring powerLabel() in server.js: 350 -> "350 PS".
+// Only ever from the PS the user entered — never invented.
+const powerLabel = (ps) => {
+  const n = Number(ps);
+  return Number.isFinite(n) && n > 0 ? `${Math.trunc(n)} PS` : null;
+};
 const CURRENT_YEAR = new Date().getFullYear();
 function fillSelect(sel, options, placeholder, allowOther = true) {
   sel.innerHTML = (placeholder ? `<option value="">${esc(placeholder)}</option>` : '') +
@@ -128,14 +134,16 @@ function setupCarForm(form) {
       ? (engineSel.value === 'Other' ? (engineOther.value || '').trim() : (engineSel.value || null))
       : null;
     const induction = inductionSel ? (inductionSel.value || null) : null;
-    return { make, model, year: yearSel.value ? Number(yearSel.value) : null, engine_type, induction };
+    const psRaw = (form.elements.power_ps ? form.elements.power_ps.value : '').trim();
+    const power_ps = psRaw ? Number(psRaw) : null;
+    return { make, model, year: yearSel.value ? Number(yearSel.value) : null, engine_type, induction, power_ps };
   };
 }
 
-// Full label for a car, including engine type when set — used for
+// Full label for a car, including engine type and PS when set — used for
 // search queries (parts finder, similar cars) so they are filtered to
 // that car's exact engine, turbo included.
-const carSearchLabel = (c) => [c.year, c.make, c.model, c.trim, fullEngineType(c.engine_type, c.induction)].filter(Boolean).join(' ');
+const carSearchLabel = (c) => [c.year, c.make, c.model, c.trim, fullEngineType(c.engine_type, c.induction), powerLabel(c.power_ps)].filter(Boolean).join(' ');
 
 let cars = [], parts = [], plans = [], selectedCarId = null;
 let currentUser = null;
@@ -342,7 +350,7 @@ async function loadSelected() {
   } catch (e) { showDbError('Could not load this car: ' + e.message); return; }
 
   $('#spec-title').textContent = [car.year, car.make, car.model, car.trim].filter(Boolean).join(' ');
-  $('#spec-meta').textContent = [car.registration, fullEngineType(car.engine_type, car.induction), car.colour].filter(Boolean).join(' · ');
+  $('#spec-meta').textContent = [car.registration, fullEngineType(car.engine_type, car.induction), powerLabel(car.power_ps), car.colour].filter(Boolean).join(' · ');
   $('#spec-notes').textContent = car.notes || '';
   renderSharePanel(car);
 
@@ -381,7 +389,7 @@ async function renderSimilarCars() {
   box.innerHTML = '<p class="muted">Finding similar cars…</p>';
   try {
     const data = await api(`/api/similar-cars?carId=${selectedCarId}`);
-    const carLabel = [data.car.year, data.car.make, data.car.model, data.car.trim, data.car.engine_type].filter(Boolean).join(' ');
+    const carLabel = [data.car.year, data.car.make, data.car.model, data.car.trim, data.car.engine_type, powerLabel(data.car.power_ps)].filter(Boolean).join(' ');
     if (!data.links.length) {
       box.innerHTML = `<p class="muted">${esc(data.message || 'Similar-car searches need a make and model on this car.')}</p>`;
       return;
@@ -694,7 +702,7 @@ function renderFinderChips() {
   // Pick-a-car dropdown for the finder (garage cars, not free text).
   const sel = $('#finder-car-select');
   sel.innerHTML = '<option value="">Any car</option>' +
-    cars.map((c) => `<option value="${c.id}">${esc([c.year, c.make, c.model, c.trim, fullEngineType(c.engine_type, c.induction)].filter(Boolean).join(' '))}</option>`).join('');
+    cars.map((c) => `<option value="${c.id}">${esc(carSearchLabel(c))}</option>`).join('');
   sel.value = car ? String(car.id) : '';
   $('#finder-chips').innerHTML = FINDER_CATEGORIES.map((cat) =>
     `<button class="chip" data-cat="${esc(cat)}">${esc(cat)}</button>`).join('');
@@ -788,7 +796,7 @@ async function loadShare(token) {
     $('#share-content').innerHTML = `
       <section class="card spec">
         <h2>${esc(title)}</h2>
-        <p class="muted">${[fullEngineType(car.engine_type, car.induction), car.colour].filter(Boolean).map(esc).join(' · ')}</p>
+        <p class="muted">${[fullEngineType(car.engine_type, car.induction), powerLabel(car.power_ps), car.colour].filter(Boolean).map(esc).join(' · ')}</p>
         ${car.notes ? `<p class="muted">${esc(car.notes)}</p>` : ''}
         <div class="totals">
           <div class="total"><span class="total-num">${gbp(spent)}</span><span class="total-label">Spent so far</span></div>
@@ -905,7 +913,7 @@ $('#edit-car').onclick = () => {
   const f = $('#edit-car-form');
   f.classList.toggle('hidden');
   f._setVehicle(car);
-  for (const k of ['trim', 'registration', 'colour', 'notes']) {
+  for (const k of ['trim', 'power_ps', 'registration', 'colour', 'notes']) {
     f.elements[k].value = car[k] ?? '';
   }
 };
