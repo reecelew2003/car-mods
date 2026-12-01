@@ -139,7 +139,7 @@
         </div>
       </div>
       <div id="share-panel" class="hidden">
-        <p class="muted">Share this car as read-only: anyone with the link can view this car, its parts and plans, without signing in. They can’t edit anything or see your other cars.</p>
+        <p class="muted">Share this car as read-only: anyone with the link can view this car, its parts and plans, without signing in. They can’t edit anything or see your other cars. Maintenance records are never shared — they stay private even when sharing is on.</p>
         <div id="share-on" class="hidden">
           <input id="share-link" readonly>
           <div class="row">
@@ -182,6 +182,7 @@
     <nav class="tabs">
       <button data-tab="parts" class="tab active">Parts tracker</button>
       <button data-tab="plans" class="tab">Mod plans</button>
+      <button data-tab="maintenance" class="tab">Maintenance</button>
       <button data-tab="finder" class="tab">Parts finder</button>
       <button data-tab="similar" class="tab">Similar cars</button>
     </nav>
@@ -255,6 +256,45 @@
         <button class="btn primary span2" type="submit">Add plan</button>
       </form>
       <div id="plan-list"></div>
+    </section>
+
+    <!-- Maintenance -->
+    <section id="tab-maintenance" class="card tabpane hidden">
+      <div class="row between">
+        <h3>Maintenance</h3>
+        <button id="show-add-maint" class="btn">+ Add a record</button>
+      </div>
+      <p class="muted">Oil changes, services, MOTs and other upkeep for this car — private to you, never shown on share links. The latest oil change and the next service due are highlighted below.</p>
+      <div id="maint-highlight"></div>
+      <form id="add-maint-form" class="form-grid hidden">
+        <select name="type" required aria-label="Type">
+          <option value="">Type…</option>
+          <option>Oil change</option><option>Interim service</option><option>Full service</option>
+          <option>MOT</option><option>Brake service</option><option>Coolant</option><option>Other</option>
+        </select>
+        <input name="date" type="date" required aria-label="Date performed">
+        <input name="mileage" type="number" min="0" step="1" placeholder="Mileage">
+        <select name="oil_type" aria-label="Oil grade">
+          <option value="">Oil grade…</option>
+          <option>0W-20</option><option>0W-30</option><option>0W-40</option><option>5W-20</option>
+          <option>5W-30</option><option>5W-40</option><option>10W-30</option><option>10W-40</option><option>15W-40</option>
+          <option value="Other">Other…</option>
+        </select>
+        <input name="oil_type_other" placeholder="Oil grade (type your own)" class="hidden">
+        <input name="oil_filter" placeholder="Oil filter (brand / part no.)">
+        <input name="parts_used" placeholder="Parts used">
+        <input name="cost" type="number" min="0" step="0.01" placeholder="Cost (£)">
+        <input name="garage" placeholder="Garage / supplier">
+        <input name="next_due_date" type="date" aria-label="Next due date">
+        <input name="next_due_mileage" type="number" min="0" step="1" placeholder="Next due mileage">
+        <input name="notes" placeholder="Notes" class="span2">
+        <button class="btn primary span2" type="submit" id="maint-submit">Add record</button>
+      </form>
+      <div id="maint-list"></div>
+      <h4>Find service kits</h4>
+      <p class="muted">Service kits for this exact car — oil, oil filter, air filter, fuel filter and the rest. We try to fetch real eBay UK listings live, cheapest first; if eBay blocks the search, use the links instead — prices are on the seller’s page.</p>
+      <div class="row"><button id="find-service-kits" class="btn primary" type="button">Find service kits for this car</button></div>
+      <div id="service-kit-results"></div>
     </section>
 
     <!-- Finder -->

@@ -1,7 +1,7 @@
 # Car Mods — Railway-ready app (v2: sign-in + private garages)
 
 A web app for tracking car modifications for **any car**. Garage, parts
-tracker, mod plans and a parts finder — the same feature set as the private
+tracker, mod plans, maintenance records and a parts finder — the same feature set as the private
 Car Mods app, rebuilt as standalone deployable code.
 
 ## Sign-in and privacy — how it works
@@ -19,7 +19,9 @@ Car Mods app, rebuilt as standalone deployable code.
   without signing in. They cannot edit anything, and they cannot see
   your other cars. **Stop sharing** (or **New link**) turns the old link
   off immediately. Order and tracking refs are withheld from shared
-  views. There is no public list or browse of other users' cars.
+  views. Maintenance records are never shown on shared views at all —
+  no costs, garages or service history leak through a share link.
+  There is no public list or browse of other users' cars.
 - **No personal data is seeded.** A new account starts with an empty
   garage — no cars, parts or plans — and adds their own car. No data,
   parts, prices or orders from any private app are included anywhere
@@ -207,6 +209,64 @@ listings are ever invented. The endpoint is
 `GET /api/similar-cars?carId=<id>` (signed in only, your own car only;
 a car with no make/model returns a message saying to add those first).
 
+## Maintenance — oil changes, services and MOTs
+
+On a car's page, the **Maintenance** tab tracks upkeep for that car:
+oil changes, interim / full services, MOTs, brake work, coolant and
+anything else.
+
+- **Record fields:** type (Oil change, Interim service, Full service,
+  MOT, Brake service, Coolant, Other), date performed, mileage
+  (optional), oil grade (dropdown of common grades — 0W-20, 0W-30,
+  0W-40, 5W-20, 5W-30, 5W-40, 10W-30, 10W-40, 15W-40 — plus an
+  "Other" box to type your own), oil filter (brand / part number),
+  parts used, cost (optional), garage / supplier (optional), notes
+  (optional), and next due date and next due mileage (both optional).
+- **Highlight:** the tab highlights the latest oil change (date,
+  mileage, oil grade, filter) and the next due date / mileage from
+  the newest record that has one set, so the next service is visible
+  at a glance. Records are listed newest first, and can be edited or
+  deleted.
+- **Private:** maintenance is owner-only and is never included in a
+  share view — the share endpoint does not query maintenance at all,
+  so costs, garages and service history stay private even when a car
+  is shared. The endpoints are `GET/POST
+  /api/cars/:carId/maintenance` and `PATCH/DELETE /api/maintenance/:id`
+  (signed in only, your own cars only — 401 when signed out, 404 for
+  another user's car).
+
+## Service kit finder
+
+At the bottom of the **Maintenance** tab, **Find service kits**
+searches for service kits (oil + oil filter + air filter + fuel
+filter, etc.) for that exact car — the search text is built from the
+car's own specs (year, make, model, trim, engine type and PS, e.g.
+"2014 Ford Fiesta ST 1.6 Turbo Petrol 350 PS service kit"), with a
+shorter "make + model + service kit" search as a second try.
+
+- **Live listings when possible:** the server tries to fetch eBay
+  UK's search page for those queries and parse the result cards
+  (title, seller-stated price, link), showing them cheapest first —
+  price low to high — as cards with a link to eBay. Only listings
+  eBay actually returns are shown, with the price only as eBay
+  states it. The endpoint is `GET /api/finder/service-kits?carId=<id>`
+  (signed in only, your own car only; results cached 10 minutes).
+- **Honest fallback:** eBay has no open public listings API, and its
+  bot protection returns a 403 to automated requests from servers
+  like this one (verified Dec 2026: eBay UK, Autodoc and GSF Car
+  Parts all return 403, and Google Shopping redirects to a bot-check
+  page). So in practice the live fetch usually fails, and the finder
+  says so and shows honest search links instead — eBay UK (cheapest
+  first) and Google Shopping — which work in a real browser, where
+  the seller's own page has the price. Nothing is ever invented: no
+  listings, prices or sellers are made up.
+- **From a kit:** a live kit card has **+ Add to parts** (adds the kit
+  to the car's tracker as Watching, with its eBay price, seller and
+  link in the notes) and **Log as maintenance** (pre-fills the
+  maintenance form with the kit name, cost, supplier and link, so it
+  can be logged as a record once fitted — type and date are still
+  picked before saving).
+
 ## Feedback
 
 Signed-in users see a **💬 Feedback** button in the top bar (it is
@@ -307,6 +367,15 @@ vehicle, and it never scrapes a reg-check website.
   date, status (Idea / Researching / Ready to buy / In progress / Done),
   notes. Parts can be linked to a plan; each plan shows fitted progress
   (fitted / linked) and spend on linked parts.
+- **Maintenance per car:** oil changes, services, MOTs and other upkeep —
+  type, date, mileage, oil grade, oil filter, parts used, cost, garage,
+  notes, next due date / mileage. The latest oil change and the next
+  service due are highlighted; records are newest first, editable and
+  deletable, and never shown on share links. A **Find service kits**
+  section searches eBay UK for service kits for that exact car,
+  cheapest first, with honest search links when eBay blocks the live
+  fetch — see "Service kit finder" above. Kits can be added to the
+  parts tracker or pre-filled as a maintenance record.
 - **Parts finder:** search by part name (optionally for a specific car) and
   browse by car with category chips (coilovers, exhaust, brakes, wheels,
   induction kit, intercooler, remap, lowering springs, body kit).
@@ -320,14 +389,16 @@ vehicle, and it never scrapes a reg-check website.
 - Node.js 18+ + Express — serves the single-page frontend (plain
   HTML/CSS/JS in `public/`, no build step) and a REST API.
 - Postgres via `DATABASE_URL` — tables (`users`, `sessions`, `cars`,
-  `parts`, `plans`, `visits`, `feedback`) are created on startup if they do not
+  `parts`, `plans`, `maintenance`, `visits`, `feedback`) are created on startup if they do not
   exist. Upgrading from v1: the startup migration adds `user_id`,
   `share_token` and `shared` to `cars`. Cars created under v1 have no
   owner, so they belong to nobody and are never listed for any user —
   they are invisible, not leaked. Upgrading from v2: the startup
   migration adds `is_admin` to `users` and creates the `visits` table;
   existing users keep `is_admin = false`, so set `ADMIN_EMAIL` to
-  name an admin (see "Admin panel" above).
+  name an admin (see "Admin panel" above). The `maintenance` table is
+  created on startup for all installs; deleting a car deletes its
+  maintenance records with it (ON DELETE CASCADE).
 - API: `POST /api/auth/signup`, `POST /api/auth/login`,
   `POST /api/auth/logout`, `GET /api/auth/me`,
   `GET/POST/PATCH/DELETE /api/cars` (owner only),
@@ -350,6 +421,10 @@ vehicle, and it never scrapes a reg-check website.
   one of your cars; link-outs only, see "Similar cars for sale"),
   `GET/POST /api/cars/:carId/parts`, `PATCH/DELETE /api/parts/:id`,
   `GET/POST /api/cars/:carId/plans`, `PATCH/DELETE /api/plans/:id`,
+  `GET/POST /api/cars/:carId/maintenance`, `PATCH/DELETE /api/maintenance/:id`,
+  `GET /api/finder/service-kits?carId=<id>` (signed in only — service
+  kits for one of your cars, cheapest first, with honest search links
+  when eBay blocks the live fetch; see "Service kit finder"),
   `GET /api/health`. Every owner endpoint returns 401 when signed out.
 
 ## Run locally
@@ -463,6 +538,13 @@ You need a Railway account and a GitHub account.
   Alloys for wheel searches, where real listings are fetched live
   from Wheelbase (see above) — if Wheelbase blocks the fetch or
   changes its API, those listings fall back to a link.
+- **Service-kit finder is usually links, not live listings.** It tries
+  to fetch eBay UK search results live, cheapest first, but eBay's
+  bot protection returns 403 to automated requests from this server
+  (verified Dec 2026), so in practice it shows honest eBay UK /
+  Google Shopping search links instead. The links work in a real
+  browser; prices are always on the seller's page, never quoted by
+  the app.
 - **PCD fitment needs Wheelbase to list the car, and a year on it.**
   The fitment section only works when Wheelbase's fitment guide
   lists the car's make, model and a variant covering its year — an

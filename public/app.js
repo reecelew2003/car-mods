@@ -606,7 +606,9 @@ function setupCarForm(form) {
 // that car's exact engine, turbo included.
 const carSearchLabel = (c) => [c.year, c.make, c.model, c.trim, fullEngineType(c.engine_type, c.induction), powerLabel(c.power_ps)].filter(Boolean).join(' ');
 
-let cars = [], parts = [], plans = [], selectedCarId = null;
+let cars = [], parts = [], plans = [], maintenance = [], selectedCarId = null;
+let editingMaintId = null; // id of the maintenance record being edited, or null when adding
+let serviceKitResults = [];
 let currentUser = null;
 let authMode = 'login'; // 'login' | 'signup'
 
@@ -719,7 +721,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
 });
 $('#logout-btn').onclick = async () => {
   try { await api('/api/auth/logout', 'POST'); } catch (e) { /* already out */ }
-  cars = []; parts = []; plans = []; selectedCarId = null;
+  cars = []; parts = []; plans = []; maintenance = []; serviceKitResults = []; selectedCarId = null;
   closeFeedback();
   showAuth();
 };
@@ -804,9 +806,10 @@ async function loadSelected() {
   if (!selectedCarId) { $('#car-detail').classList.add('hidden'); return; }
   const car = cars.find((c) => c.id === selectedCarId);
   try {
-    [parts, plans] = await Promise.all([
+    [parts, plans, maintenance] = await Promise.all([
       api(`/api/cars/${selectedCarId}/parts`),
       api(`/api/cars/${selectedCarId}/plans`),
+      api(`/api/cars/${selectedCarId}/maintenance`),
     ]);
   } catch (e) { showDbError('Could not load this car: ' + e.message); return; }
 
@@ -833,6 +836,11 @@ async function loadSelected() {
 
   renderParts();
   renderPlans();
+  renderMaintenance();
+  // Service-kit results are per car — clear them when the car changes.
+  serviceKitResults = [];
+  const kitBox = $('#service-kit-results');
+  if (kitBox) kitBox.innerHTML = '';
   renderFinderChips();
   renderSimilarCars();
 }
@@ -982,6 +990,207 @@ function renderPlans() {
   document.querySelectorAll('[data-del-plan]').forEach((b) => {
     b.onclick = async () => { if (confirm('Delete this plan? Parts linked to it will stay in the tracker, unlinked.')) { await api('/api/plans/' + b.dataset.delPlan, 'DELETE'); loadSelected(); } };
   });
+}
+
+// ---- Maintenance (owner) ------------------------------------------------
+// Records are newest first. The highlight box shows the latest oil
+// change (date, mileage, oil grade) and the next due date / mileage
+// from the newest record that has one set. Maintenance is private:
+// it is never sent to the share view, so nothing here leaks through
+// a share link.
+const MAINT_TYPES = ['Oil change', 'Interim service', 'Full service', 'MOT', 'Brake service', 'Coolant', 'Other'];
+const OIL_GRADES = ['0W-20', '0W-30', '0W-40', '5W-20', '5W-30', '5W-40', '10W-30', '10W-40', '15W-40'];
+// Postgres DATE columns come back as ISO timestamps — show YYYY-MM-DD.
+const fmtDate = (d) => d ? String(d).slice(0, 10) : '';
+const fmtMiles = (n) => n == null ? '' : Number(n).toLocaleString('en-GB') + ' miles';
+const todayStr = () => new Date().toISOString().slice(0, 10);
+
+function renderMaintenance() {
+  const sorted = [...maintenance].sort((a, b) =>
+    (fmtDate(b.date) || '').localeCompare(fmtDate(a.date) || '') || b.id - a.id);
+  const latestOil = sorted.find((m) => m.type === 'Oil change');
+  const nextDue = sorted.find((m) => m.next_due_date || m.next_due_mileage != null);
+  const hi = $('#maint-highlight');
+  if (!latestOil && !nextDue) {
+    hi.innerHTML = '';
+  } else {
+    hi.innerHTML = `<div class="maint-highlight">` +
+      (latestOil
+        ? `<div>🛢️ <strong>Latest oil change:</strong> ${esc(fmtDate(latestOil.date))}` +
+          (latestOil.mileage != null ? ` · ${esc(fmtMiles(latestOil.mileage))}` : '') +
+          (latestOil.oil_type ? ` · ${esc(latestOil.oil_type)}` : '') +
+          (latestOil.oil_filter ? ` · filter: ${esc(latestOil.oil_filter)}` : '') + `</div>`
+        : '') +
+      (nextDue
+        ? `<div>⏰ <strong>Next due:</strong> ` +
+          [nextDue.next_due_date ? fmtDate(nextDue.next_due_date) : '', nextDue.next_due_mileage != null ? fmtMiles(nextDue.next_due_mileage) : ''].filter(Boolean).map(esc).join(' · ') +
+          ` <span class="muted">(from ${esc(nextDue.type)} on ${esc(fmtDate(nextDue.date))})</span></div>`
+        : '') +
+      `</div>`;
+  }
+
+  $('#maint-list').innerHTML = sorted.length ? sorted.map((m) => `
+    <div class="maint">
+      <div class="row between"><h4>${esc(m.type)}</h4><span>${gbp(m.cost_pence)}</span></div>
+      <div class="meta">${[fmtDate(m.date), m.mileage != null ? fmtMiles(m.mileage) : '', m.oil_type ? 'Oil: ' + m.oil_type : '', m.oil_filter ? 'Filter: ' + m.oil_filter : '', m.garage].filter(Boolean).map(esc).join(' · ')}</div>
+      ${m.parts_used ? `<div class="meta">Parts used: ${esc(m.parts_used)}</div>` : ''}
+      ${m.notes ? `<div class="meta">${esc(m.notes)}</div>` : ''}
+      ${(m.next_due_date || m.next_due_mileage != null) ? `<div class="meta">Next due: ${[fmtDate(m.next_due_date), m.next_due_mileage != null ? fmtMiles(m.next_due_mileage) : ''].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
+      <div class="stepper">
+        <button class="btn small" data-edit-maint="${m.id}">Edit</button>
+        <button class="btn small danger" data-del-maint="${m.id}">Delete</button>
+      </div>
+    </div>`).join('') : '<p class="muted">No maintenance recorded yet — tap “+ Add a record” above to log your first oil change or service.</p>';
+
+  document.querySelectorAll('[data-del-maint]').forEach((b) => {
+    b.onclick = async () => { if (confirm('Delete this maintenance record? This can’t be undone.')) { await api('/api/maintenance/' + b.dataset.delMaint, 'DELETE'); loadSelected(); } };
+  });
+  document.querySelectorAll('[data-edit-maint]').forEach((b) => {
+    b.onclick = () => startEditMaintenance(Number(b.dataset.editMaint));
+  });
+}
+
+function maintFormBody(form) {
+  const f = new FormData(form);
+  const body = Object.fromEntries(f.entries());
+  const oilType = body.oil_type === 'Other' ? (body.oil_type_other || '').trim() : (body.oil_type || null);
+  return {
+    type: body.type,
+    date: body.date,
+    mileage: body.mileage ? Number(body.mileage) : null,
+    oil_type: oilType || null,
+    oil_filter: body.oil_filter || null,
+    parts_used: body.parts_used || null,
+    cost_pence: body.cost ? Math.round(parseFloat(body.cost) * 100) : null,
+    garage: body.garage || null,
+    notes: body.notes || null,
+    next_due_date: body.next_due_date || null,
+    next_due_mileage: body.next_due_mileage ? Number(body.next_due_mileage) : null,
+  };
+}
+
+function resetMaintForm() {
+  editingMaintId = null;
+  const form = $('#add-maint-form');
+  form.reset();
+  form.querySelector('[name="oil_type_other"]').classList.add('hidden');
+  $('#maint-submit').textContent = 'Add record';
+}
+
+function startEditMaintenance(id) {
+  const m = maintenance.find((x) => x.id === id);
+  if (!m) return;
+  editingMaintId = id;
+  const form = $('#add-maint-form');
+  form.elements.type.value = m.type;
+  form.elements.date.value = fmtDate(m.date);
+  form.elements.mileage.value = m.mileage ?? '';
+  const oilSel = form.elements.oil_type;
+  const oilOther = form.elements.oil_type_other;
+  if (m.oil_type && OIL_GRADES.includes(m.oil_type)) { oilSel.value = m.oil_type; oilOther.classList.add('hidden'); oilOther.value = ''; }
+  else if (m.oil_type) { oilSel.value = 'Other'; oilOther.classList.remove('hidden'); oilOther.value = m.oil_type; }
+  else { oilSel.value = ''; oilOther.classList.add('hidden'); oilOther.value = ''; }
+  form.elements.oil_filter.value = m.oil_filter || '';
+  form.elements.parts_used.value = m.parts_used || '';
+  form.elements.cost.value = m.cost_pence == null ? '' : (m.cost_pence / 100).toFixed(2);
+  form.elements.garage.value = m.garage || '';
+  form.elements.next_due_date.value = fmtDate(m.next_due_date);
+  form.elements.next_due_mileage.value = m.next_due_mileage ?? '';
+  form.elements.notes.value = m.notes || '';
+  $('#maint-submit').textContent = 'Save record';
+  form.classList.remove('hidden');
+  form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+// ---- Service-kit finder ---------------------------------------------------
+// GET /api/finder/service-kits?carId=<id> tries to fetch real eBay UK
+// service-kit listings live for the selected car, cheapest first.
+// When eBay blocks the fetch (its bot protection returns 403 to this
+// server), the server returns no listings and honest eBay UK /
+// Google Shopping search links instead — those links are always
+// shown, and prices always come from the seller's page.
+async function renderServiceKits() {
+  const box = $('#service-kit-results');
+  if (!box) return;
+  if (!selectedCarId) { box.innerHTML = '<p class="muted">Pick a car first.</p>'; return; }
+  const car = cars.find((c) => c.id === selectedCarId);
+  box.innerHTML = `<p class="muted">Finding service kits for ${esc(car ? carSearchLabel(car) : 'this car')}…</p>`;
+  try {
+    const data = await api(`/api/finder/service-kits?carId=${selectedCarId}`);
+    serviceKitResults = data.listings || [];
+    let html = '';
+    if (serviceKitResults.length) {
+      html += `<h4>Cheapest first — ${serviceKitResults.length} kit${serviceKitResults.length === 1 ? '' : 's'} (live from eBay UK)</h4>` +
+        serviceKitResults.map((k, i) => `
+        <div class="wb-card">
+          <div class="wb-body">
+            <div class="row between"><h4>${esc(k.name)}</h4><span>${esc(k.price_label || '—')}</span></div>
+            <div class="meta">${esc(k.seller || 'eBay UK')}</div>
+            <div class="row">
+              <a class="btn small" href="${esc(k.url)}" target="_blank" rel="noopener">View on eBay</a>
+              <button class="btn small primary" data-kit-add="${i}">+ Add to parts</button>
+              <button class="btn small" data-kit-log="${i}">Log as maintenance</button>
+            </div>
+          </div>
+        </div>`).join('');
+    } else {
+      html += `<p class="muted">${esc(data.message || 'No service-kit listings could be fetched live just now.')}</p>`;
+    }
+    html += `<p><strong>Searched:</strong> ${esc((data.queries || []).join(' · '))}</p>` +
+      (data.links || []).map((l) =>
+        `<a class="finder-link" href="${esc(l.url)}" target="_blank" rel="noopener"><strong>${esc(l.label)}</strong><br><span class="muted">${esc(l.note)}</span></a>`).join('');
+    box.innerHTML = html;
+    box.querySelectorAll('[data-kit-add]').forEach((b) => {
+      b.onclick = () => addServiceKitToParts(Number(b.dataset.kitAdd), b);
+    });
+    box.querySelectorAll('[data-kit-log]').forEach((b) => {
+      b.onclick = () => logServiceKitAsMaintenance(Number(b.dataset.kitLog));
+    });
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Service kits could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
+async function addServiceKitToParts(index, btn) {
+  const k = serviceKitResults[index];
+  if (!k || !selectedCarId) return;
+  btn.disabled = true;
+  btn.textContent = 'Adding…';
+  try {
+    await api(`/api/cars/${selectedCarId}/parts`, 'POST', {
+      name: k.name,
+      category: 'Service',
+      price_pence: k.price_pence,
+      seller: k.seller || 'eBay UK',
+      status: 'watching',
+      notes: 'Service kit — ' + k.url,
+    });
+    btn.textContent = 'Added ✓';
+    await loadSelected();
+    document.querySelector('[data-tab="parts"]').click();
+  } catch (e) {
+    alert(e.message);
+    btn.disabled = false;
+    btn.textContent = '+ Add to parts';
+  }
+}
+
+// Pre-fills the maintenance form from a service kit (parts used, cost,
+// supplier, link) so the kit can be logged as a record once it is
+// fitted — the user still picks the type and date before saving.
+function logServiceKitAsMaintenance(index) {
+  const k = serviceKitResults[index];
+  if (!k) return;
+  resetMaintForm();
+  const form = $('#add-maint-form');
+  form.elements.parts_used.value = k.name;
+  form.elements.cost.value = k.price_pence == null ? '' : (k.price_pence / 100).toFixed(2);
+  form.elements.garage.value = k.seller || 'eBay UK';
+  form.elements.notes.value = 'Service kit — ' + k.url;
+  form.elements.date.value = todayStr();
+  form.classList.remove('hidden');
+  form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  form.elements.type.focus();
 }
 
 // ---- Parts finder: links out, never invents listings ---------------------
@@ -1396,7 +1605,7 @@ $('#edit-car-form').addEventListener('submit', async (e) => {
   } catch (err) { alert(err.message); }
 });
 $('#delete-car').onclick = async () => {
-  if (!confirm('Delete this car and all its parts and plans? This can\u2019t be undone.')) return;
+  if (!confirm('Delete this car and all its parts, plans and maintenance records? This can\u2019t be undone.')) return;
   await api('/api/cars/' + selectedCarId, 'DELETE');
   selectedCarId = null;
   loadCars();
@@ -1433,6 +1642,38 @@ $('#add-plan-form').addEventListener('submit', async (e) => {
     loadSelected();
   } catch (err) { alert(err.message); }
 });
+
+// ---- Maintenance form -----------------------------------------------------
+// The same form adds a record or edits one: startEditMaintenance fills
+// it and sets editingMaintId; submitting with no id creates a record.
+$('#show-add-maint').onclick = () => {
+  const form = $('#add-maint-form');
+  if (form.classList.contains('hidden')) resetMaintForm();
+  form.classList.toggle('hidden');
+};
+document.querySelector('#add-maint-form select[name="oil_type"]').addEventListener('change', (e) => {
+  const other = document.querySelector('#add-maint-form input[name="oil_type_other"]');
+  const isOther = e.target.value === 'Other';
+  other.classList.toggle('hidden', !isOther);
+  if (!isOther) other.value = '';
+});
+$('#add-maint-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = maintFormBody(e.target);
+  try {
+    if (editingMaintId) {
+      await api('/api/maintenance/' + editingMaintId, 'PATCH', body);
+    } else {
+      await api(`/api/cars/${selectedCarId}/maintenance`, 'POST', body);
+    }
+    e.target.reset();
+    e.target.classList.add('hidden');
+    resetMaintForm();
+    loadSelected();
+  } catch (err) { alert(err.message); }
+});
+
+$('#find-service-kits').onclick = renderServiceKits;
 
 $('#finder-by-part').onclick = () => {
   const part = $('#finder-part').value.trim();

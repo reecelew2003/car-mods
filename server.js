@@ -36,6 +36,15 @@
 // contact) via POST /api/feedback, stored in a `feedback` table; only
 // the admin can list it (GET /api/admin/feedback). No IPs are stored
 // with feedback.
+//
+// Maintenance: per-car records (oil changes, services, MOTs, …) in a
+// `maintenance` table — owner only, never shown on share links (see
+// /api/share/:token, which does not query maintenance at all). The
+// Maintenance tab also has a service-kit finder:
+// GET /api/finder/service-kits?carId=<id> tries to fetch real eBay UK
+// service-kit listings live for that exact car, cheapest first, and
+// falls back to honest eBay UK / Google Shopping search links when
+// eBay blocks the fetch — see that endpoint below.
 const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
@@ -182,6 +191,23 @@ async function initDb() {
       notes TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS maintenance (
+      id SERIAL PRIMARY KEY,
+      car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      date DATE NOT NULL,
+      mileage INTEGER,
+      oil_type TEXT,
+      oil_filter TEXT,
+      parts_used TEXT,
+      cost_pence INTEGER,
+      garage TEXT,
+      notes TEXT,
+      next_due_date DATE,
+      next_due_mileage INTEGER,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_maintenance_car_id ON maintenance(car_id);
     CREATE TABLE IF NOT EXISTS parts (
       id SERIAL PRIMARY KEY,
       car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
@@ -267,6 +293,10 @@ function parsePowerPs(v) {
 
 const PART_STATUSES = ['watching', 'wanted', 'ordered', 'delivered', 'fitted'];
 const PLAN_STATUSES = ['Idea', 'Researching', 'Ready to buy', 'In progress', 'Done'];
+const MAINTENANCE_TYPES = ['Oil change', 'Interim service', 'Full service', 'MOT', 'Brake service', 'Coolant', 'Other'];
+// Common oil grades — the frontend offers these plus an "Other" box for
+// anything else; the server stores whatever text was sent.
+const OIL_GRADES = ['0W-20', '0W-30', '0W-40', '5W-20', '5W-30', '5W-40', '10W-30', '10W-40', '15W-40'];
 const SESSION_DAYS = 30;
 
 // ---- Sessions / cookies ---------------------------------------------------
@@ -368,6 +398,32 @@ async function ownCarForPlan(userId, planId) {
     `SELECT c.* FROM plans p JOIN cars c ON c.id = p.car_id
      WHERE p.id = $1 AND c.user_id = $2`, [planId, userId]);
   return rows[0] || null;
+}
+// Returns the car a maintenance record belongs to, only if the user
+// owns that car.
+async function ownCarForMaintenance(userId, maintenanceId) {
+  const { rows } = await pool.query(
+    `SELECT c.* FROM maintenance m JOIN cars c ON c.id = m.car_id
+     WHERE m.id = $1 AND c.user_id = $2`, [maintenanceId, userId]);
+  return rows[0] || null;
+}
+
+// Maintenance field validation. parseMileage / parseCost return null
+// for an empty value, the number when valid, and undefined when the
+// value is present but invalid (so the endpoint can reject it).
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const validDate = (v) => typeof v === 'string' && DATE_RE.test(v) && !Number.isNaN(Date.parse(v));
+function parseMileage(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  const n = parseInt(v, 10);
+  if (!Number.isFinite(n) || n < 0 || n > 2000000) return undefined;
+  return n;
+}
+function parseCostPence(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  const n = parseInt(v, 10);
+  if (!Number.isFinite(n) || n < 0 || n > 100000000) return undefined;
+  return n;
 }
 
 // ---- Health -------------------------------------------------------------
@@ -1048,7 +1104,9 @@ app.get('/api/auth/me', dbRequired, (req, res) => {
 // ---- Public share view (read-only, no sign-in) --------------------------
 // Returns one shared car + its parts/plans. Order and tracking refs are
 // withheld from shared views — the owner shares the build, not their
-// order history.
+// order history. Maintenance records are never included at all: they
+// stay private to the owner even when sharing is on, so no costs,
+// garages or service history leak through a share link.
 app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
     `SELECT id, make, model, year, trim, engine_type, induction, power_ps, colour, notes, created_at
@@ -1360,6 +1418,257 @@ app.delete('/api/plans/:id', dbRequired, requireAuth, asyncHandler(async (req, r
   if (!car) return res.status(404).json({ error: 'Plan not found.' });
   await pool.query('DELETE FROM plans WHERE id = $1', [req.params.id]);
   res.json({ ok: true });
+}));
+
+// ---- Maintenance (owner only) -------------------------------------------
+// Oil changes, services, MOTs and other upkeep, per car. Ownership is
+// checked through the car on every call — a signed-in user can only
+// list, add, edit or delete records on their own cars, and an
+// unauthenticated request gets 401 from requireAuth. Records are
+// never included in the public share view (see /api/share/:token,
+// which does not query this table at all).
+function validateMaintenanceBody(b) {
+  const type = String(b.type || '').trim();
+  if (!MAINTENANCE_TYPES.includes(type)) return { error: 'Pick a maintenance type: ' + MAINTENANCE_TYPES.join(', ') + '.' };
+  if (!validDate(b.date)) return { error: 'Enter the date the work was done (YYYY-MM-DD).' };
+  const mileage = parseMileage(b.mileage);
+  if (mileage === undefined) return { error: 'Mileage must be a whole number of miles, 0–2,000,000.' };
+  const costPence = parseCostPence(b.cost_pence);
+  if (costPence === undefined) return { error: 'Cost must be a whole number of pence, 0 or more.' };
+  if (b.next_due_date !== undefined && b.next_due_date !== null && b.next_due_date !== '' && !validDate(b.next_due_date)) {
+    return { error: 'Next due date must be a date (YYYY-MM-DD).' };
+  }
+  const nextDueMileage = parseMileage(b.next_due_mileage);
+  if (nextDueMileage === undefined) return { error: 'Next due mileage must be a whole number of miles, 0–2,000,000.' };
+  const oilType = toStrOrNull(b.oil_type);
+  if (oilType && oilType.length > 60) return { error: 'Oil grade is too long — keep it under 60 characters.' };
+  return {
+    values: {
+      type,
+      date: b.date,
+      mileage,
+      oil_type: oilType,
+      oil_filter: toStrOrNull(b.oil_filter),
+      parts_used: toStrOrNull(b.parts_used),
+      cost_pence: costPence,
+      garage: toStrOrNull(b.garage),
+      notes: toStrOrNull(b.notes),
+      next_due_date: toStrOrNull(b.next_due_date),
+      next_due_mileage: nextDueMileage,
+    },
+  };
+}
+
+app.get('/api/cars/:carId/maintenance', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
+  const { rows } = await pool.query(
+    'SELECT * FROM maintenance WHERE car_id = $1 ORDER BY date DESC, id DESC', [req.params.carId]);
+  res.json(rows);
+}));
+
+app.post('/api/cars/:carId/maintenance', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
+  const { values, error } = validateMaintenanceBody(req.body || {});
+  if (error) return res.status(400).json({ error });
+  const { rows } = await pool.query(
+    `INSERT INTO maintenance (car_id, type, date, mileage, oil_type, oil_filter,
+       parts_used, cost_pence, garage, notes, next_due_date, next_due_mileage)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [req.params.carId, values.type, values.date, values.mileage, values.oil_type,
+     values.oil_filter, values.parts_used, values.cost_pence, values.garage,
+     values.notes, values.next_due_date, values.next_due_mileage]
+  );
+  res.status(201).json(rows[0]);
+}));
+
+app.patch('/api/maintenance/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const car = await ownCarForMaintenance(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'Maintenance record not found.' });
+  const cur = await pool.query('SELECT * FROM maintenance WHERE id = $1', [req.params.id]);
+  const m = cur.rows[0];
+  const b = req.body || {};
+  // Validate the merged record, so a partial update cannot smuggle in
+  // an invalid type, date or mileage.
+  const merged = {
+    type: b.type !== undefined ? b.type : m.type,
+    date: b.date !== undefined ? b.date : m.date,
+    mileage: b.mileage !== undefined ? b.mileage : m.mileage,
+    oil_type: b.oil_type !== undefined ? b.oil_type : m.oil_type,
+    oil_filter: b.oil_filter !== undefined ? b.oil_filter : m.oil_filter,
+    parts_used: b.parts_used !== undefined ? b.parts_used : m.parts_used,
+    cost_pence: b.cost_pence !== undefined ? b.cost_pence : m.cost_pence,
+    garage: b.garage !== undefined ? b.garage : m.garage,
+    notes: b.notes !== undefined ? b.notes : m.notes,
+    next_due_date: b.next_due_date !== undefined ? b.next_due_date : m.next_due_date,
+    next_due_mileage: b.next_due_mileage !== undefined ? b.next_due_mileage : m.next_due_mileage,
+  };
+  // Postgres returns DATE columns as ISO timestamps — normalise the
+  // stored dates back to YYYY-MM-DD for validation.
+  if (merged.date instanceof Date) merged.date = merged.date.toISOString().slice(0, 10);
+  if (merged.next_due_date instanceof Date) merged.next_due_date = merged.next_due_date.toISOString().slice(0, 10);
+  const { values, error } = validateMaintenanceBody(merged);
+  if (error) return res.status(400).json({ error });
+  const { rows } = await pool.query(
+    `UPDATE maintenance SET type = $2, date = $3, mileage = $4, oil_type = $5,
+       oil_filter = $6, parts_used = $7, cost_pence = $8, garage = $9,
+       notes = $10, next_due_date = $11, next_due_mileage = $12
+     WHERE id = $1 RETURNING *`,
+    [req.params.id, values.type, values.date, values.mileage, values.oil_type,
+     values.oil_filter, values.parts_used, values.cost_pence, values.garage,
+     values.notes, values.next_due_date, values.next_due_mileage]
+  );
+  res.json(rows[0]);
+}));
+
+app.delete('/api/maintenance/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const car = await ownCarForMaintenance(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'Maintenance record not found.' });
+  await pool.query('DELETE FROM maintenance WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// ---- Service-kit finder (signed-in users only) --------------------------
+// Finds service kits (oil + oil filter + air filter + fuel filter …)
+// for one of the user's own cars. The search text is built from that
+// car's own specs — year, make, model, trim, engine type and PS — so
+// kits are for that exact car, not the model in general.
+//
+// Live listings: the endpoint tries to fetch eBay UK's search page
+// for "<car> service kit" (then a shorter "<make> <model> service
+// kit") and parses the result cards — title, seller-stated price and
+// link — sorting cheapest first. Only listings eBay actually returns
+// are shown, with the price only as eBay states it. eBay has no open
+// public listings API, and its bot protection returns a 403 to
+// automated requests from servers like this one (verified Dec 2026:
+// plain curl and a browser user-agent both get 403 from eBay UK,
+// Autodoc and GSF Car Parts, and Google Shopping redirects to a
+// bot-check page) — so in practice the live fetch usually fails and
+// the endpoint falls back to honest search links (eBay UK + Google
+// Shopping) with a message saying so. The links work in a real
+// browser, where the seller's own page has the price. Nothing is
+// ever invented here: no listings, prices or sellers are made up.
+// Results are cached in memory for 10 minutes per car.
+const serviceKitCache = new Map(); // carId -> { at, result }
+
+// Parses eBay UK search-result HTML for item cards. Tolerant of the
+// page's exact layout: it looks for each result link, then the title
+// and price in the few kilobytes after it. Returns [] when the page
+// has no parseable items (including when eBay served a bot-check
+// page instead of results).
+function parseEbayListings(html) {
+  const listings = [];
+  const seen = new Set();
+  const linkRe = /class="s-item__link"[^>]*href="(https:\/\/www\.ebay\.co\.uk\/itm\/\d+[^"]*)"/g;
+  let m;
+  while ((m = linkRe.exec(html)) !== null && listings.length < 12) {
+    const url = m[1].split('?')[0];
+    const idMatch = url.match(/\/itm\/(\d+)/);
+    if (!idMatch || seen.has(idMatch[1])) continue;
+    const chunk = html.slice(m.index, m.index + 4000);
+    const titleMatch = chunk.match(/class="s-item__title"[^>]*>([^<]+)</);
+    const priceMatch = chunk.match(/class="s-item__price"[^>]*>\s*£([\d,]+(?:\.\d{2})?)/);
+    if (!titleMatch || !priceMatch) continue;
+    const title = titleMatch[1].replace(/&amp;/g, '&').trim();
+    if (!title || /^shop on ebay$/i.test(title) || /new listing/i.test(title)) continue;
+    const price = Number(priceMatch[1].replace(/,/g, ''));
+    if (!Number.isFinite(price) || price <= 0) continue;
+    seen.add(idMatch[1]);
+    listings.push({
+      name: title,
+      detail: '',
+      price_pence: Math.round(price * 100),
+      price_label: '£' + price.toFixed(2).replace(/\.00$/, ''),
+      url,
+      image_url: null,
+      seller: 'eBay UK',
+    });
+  }
+  return listings;
+}
+
+async function fetchEbayServiceKits(query) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(
+      'https://www.ebay.co.uk/sch/i.html?_nkw=' + encodeURIComponent(query) + '&_sop=15',
+      {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-GB,en;q=0.9',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        },
+        signal: controller.signal,
+      }
+    );
+    if (res.status === 403 || res.status === 429) return { listings: [], blocked: true };
+    if (!res.ok) return { listings: [], blocked: false };
+    const html = await res.text();
+    if (/pardon our interruption|robot check|captcha/i.test(html)) return { listings: [], blocked: true };
+    return { listings: parseEbayListings(html), blocked: false };
+  } catch (e) {
+    console.error('eBay service-kit fetch failed:', e.message);
+    return { listings: [], blocked: false };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+app.get('/api/finder/service-kits', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const carId = Number(req.query.carId);
+  if (!carId) return res.status(400).json({ error: 'Pick a car from your garage first.' });
+  const car = await ownCar(req.user.id, carId);
+  if (!car) return res.status(404).json({ error: 'Car not found.' });
+  const cached = serviceKitCache.get(carId);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+    return res.json({ ...cached.result, cached: true });
+  }
+  const carLabel = [car.year, car.make, car.model, car.trim, fullEngineType(car.engine_type, car.induction), powerLabel(car.power_ps)].filter(Boolean).join(' ');
+  const queries = [
+    carLabel + ' service kit',
+    [car.make, car.model, 'service kit'].filter(Boolean).join(' '),
+  ];
+  let listings = [];
+  let blocked = false;
+  const searched = [];
+  for (const q of queries) {
+    searched.push(q);
+    const r = await fetchEbayServiceKits(q);
+    if (r.blocked) blocked = true;
+    if (r.listings.length) { listings = r.listings; break; }
+  }
+  // Cheapest first — only listings with a seller-stated price are
+  // ever returned, so every item here has a price to sort on.
+  listings.sort((a, b) => a.price_pence - b.price_pence);
+  const primary = queries[0];
+  const links = [
+    {
+      label: 'eBay UK',
+      url: 'https://www.ebay.co.uk/sch/i.html?_nkw=' + encodeURIComponent(primary) + '&_sop=15',
+      note: `eBay UK search for "${primary}", cheapest first. Prices are on the seller's page.`,
+    },
+    {
+      label: 'Google Shopping',
+      url: 'https://www.google.com/search?tbm=shop&q=' + encodeURIComponent(primary),
+      note: `Google Shopping search for "${primary}" — compare prices across UK sellers.`,
+    },
+  ];
+  const result = {
+    car: { id: car.id, make: car.make, model: car.model, year: car.year, trim: car.trim, engine_type: fullEngineType(car.engine_type, car.induction), power_ps: car.power_ps },
+    queries: searched,
+    listings,
+    total: listings.length,
+    links,
+    message: listings.length ? null
+      : (blocked
+        ? 'No service-kit listings could be fetched live just now — eBay blocks automated searches from this server, so use the eBay UK / Google Shopping links below instead. Prices are on the seller\u2019s page.'
+        : 'eBay returned no service-kit listings for this car just now — try the eBay UK / Google Shopping links below, or a shorter search (just make + model).'),
+  };
+  serviceKitCache.set(carId, { at: Date.now(), result });
+  if (serviceKitCache.size > 50) serviceKitCache.delete(serviceKitCache.keys().next().value);
+  res.json(result);
 }));
 
 // ---- Errors / SPA fallback ----------------------------------------------

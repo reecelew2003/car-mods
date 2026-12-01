@@ -145,16 +145,24 @@ input:focus, select:focus, textarea:focus {
 }
 .filters { margin:12px 0; }
 .filters input, .filters select { width:auto; flex:1; min-width:140px; }
-.part, .plan {
+.part, .plan, .maint {
   background:linear-gradient(180deg,#262a45 0%,#20243a 100%);
   border:1px solid var(--border); border-left:4px solid var(--violet);
   border-radius:12px; padding:12px; margin-top:10px;
 }
 .part { border-left-color:#ff7a18; }
 .plan { border-left-color:#8b5cf6; }
-.part h4, .plan h4 { margin:0 0 4px; }
-.part h4 + span, .plan h4 + span, .part .row span:last-child { font-weight:700; color:#fbbf24; }
-.part .meta, .plan .meta { font-size:13px; color:var(--muted); }
+.maint { border-left-color:var(--teal); }
+.part h4, .plan h4, .maint h4 { margin:0 0 4px; }
+.part h4 + span, .plan h4 + span, .maint h4 + span, .part .row span:last-child { font-weight:700; color:#fbbf24; }
+.part .meta, .plan .meta, .maint .meta { font-size:13px; color:var(--muted); }
+/* Maintenance highlight: latest oil change + next due */
+.maint-highlight {
+  background:linear-gradient(135deg,rgba(20,184,166,.18),rgba(56,189,248,.1));
+  border:1px solid rgba(20,184,166,.5); border-radius:12px; padding:12px; margin-top:10px;
+  font-size:14px; line-height:1.7;
+}
+.maint-highlight strong { color:#5eead4; }
 .stepper { display:flex; gap:4px; flex-wrap:wrap; margin-top:8px; }
 .chips { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
 .chip {
