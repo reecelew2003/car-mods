@@ -187,6 +187,21 @@ input:focus, select:focus, textarea:focus {
 .wb-body h4 + span { font-weight:700; color:#fbbf24; }
 .wb-body .meta { font-size:13px; color:var(--muted); margin-bottom:8px; }
 @media (max-width:640px) { .wb-card { flex-direction:column; } .wb-img { width:100%; height:180px; } }
+/* Build photos: gallery grid, cover thumbnails, lightbox */
+.photo-gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:10px; margin-top:10px; }
+.photo-item { position:relative; border:1px solid var(--border); border-radius:12px; overflow:hidden; background:#151830; }
+.photo-item img { display:block; width:100%; height:140px; object-fit:cover; cursor:pointer; }
+.photo-item figcaption { font-size:12px; color:var(--muted); padding:6px 8px; }
+.photo-item .photo-actions { display:flex; gap:6px; padding:0 8px 8px; }
+.photo-upload-row input[type="file"] { flex:2; min-width:0; }
+.photo-upload-row input[type="text"], .photo-upload-row #photo-caption { flex:1; min-width:120px; }
+.photo-upload-row .btn { flex:none; }
+.car-thumb { width:44px; height:44px; object-fit:cover; border-radius:8px; flex:none; }
+.car-strip .btn { display:inline-flex; align-items:center; gap:8px; }
+.photo-lightbox-inner { max-width:920px; width:100%; text-align:center; }
+.photo-lightbox-inner img { max-width:100%; max-height:78vh; border-radius:12px; border:1px solid var(--border); }
+.photo-lightbox-inner .btn { margin-bottom:10px; }
+@media (max-width:640px) { .photo-upload-row { flex-direction:column; align-items:stretch; } }
 .error { background:#7f1d1d; color:#fee2e2; border-radius:10px; padding:12px; margin-top:16px; }
 .progress { height:10px; background:#0d0f1a; border-radius:999px; overflow:hidden; margin-top:6px; border:1px solid var(--border); }
 .progress > div { height:100%; background:var(--grad); }
@@ -230,6 +245,40 @@ input:focus, select:focus, textarea:focus {
 
 /* Auth + sharing (v2) */
 #user-bar { display:flex; align-items:center; gap:10px; }
+/* Community dropdown in the top bar (Following + Find a user), same
+   hideaway pattern as the account menu: only a button is visible,
+   the contents live in a dropdown below it. The panel scrolls if
+   the Following list or a user profile gets long. */
+.community-menu-wrap { position:relative; }
+#community-menu-btn {
+  display:flex; align-items:center; gap:8px; flex:none;
+}
+.community-menu {
+  position:absolute; right:0; top:calc(100% + 8px); z-index:50;
+  width:380px; max-width:calc(100vw - 32px); max-height:70vh; overflow-y:auto;
+  padding:12px; border-radius:12px;
+  background:linear-gradient(180deg,#2a2e4d 0%,#20243a 100%);
+  border:1px solid var(--border); border-top:3px solid transparent;
+  border-image:var(--grad) 1;
+  box-shadow:0 14px 32px rgba(0,0,0,.5);
+}
+.community-menu p { font-size:13px; }
+.community-menu .row input { flex:1; min-width:0; }
+.community-menu .row .btn { flex:none; }
+.community-tabs { display:flex; gap:8px; margin-bottom:10px; }
+.community-tab {
+  flex:1; background:var(--card); color:var(--text); border:1px solid var(--border);
+  border-radius:12px; padding:10px; cursor:pointer; font-size:15px;
+}
+.community-tab:hover { border-color:var(--violet); }
+.community-tab.active {
+  background:var(--grad); color:#fff; font-weight:700; border-color:transparent;
+  box-shadow:0 6px 18px rgba(255,122,24,.35);
+}
+@media (max-width:640px) {
+  .community-menu { width:calc(100vw - 32px); }
+  #user-bar { flex-wrap:wrap; }
+}
 /* Top-bar account hideaway: only a small account button is visible;
    email, Admin and Log out live in the dropdown below it. */
 .user-menu-wrap { position:relative; }

@@ -15,6 +15,33 @@
     </div>
     <div id="user-bar" class="hidden">
       <button id="feedback-btn" class="btn" type="button">💬 Feedback</button>
+      <div class="community-menu-wrap">
+        <button id="community-menu-btn" class="btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="community-menu">
+          <span aria-hidden="true">👥</span>
+          <span>Community</span>
+          <span class="user-menu-chevron" aria-hidden="true">▾</span>
+        </button>
+        <div id="community-menu" class="community-menu hidden" role="menu">
+          <nav class="community-tabs" aria-label="Community">
+            <button data-community-tab="following" class="community-tab active" type="button">Following</button>
+            <button data-community-tab="lookup" class="community-tab" type="button">Find a user</button>
+          </nav>
+          <div id="community-pane-following">
+            <p class="muted">Builds you follow — open a shared build from its link and tap Follow to add it here. If the owner stops sharing it, it disappears from this list.</p>
+            <div id="following-list"><p class="muted">Loading…</p></div>
+          </div>
+          <div id="community-pane-lookup" class="hidden">
+            <p class="muted">Look up a user by their @username to see their public profile — only the builds they have shared. Private cars, emails and maintenance are never shown. Type at least 2 characters, with or without the @.</p>
+            <div class="row">
+              <input id="user-lookup-input" placeholder="@username" autocomplete="off" maxlength="20" aria-label="Look up a user by username">
+              <button id="user-lookup-btn" class="btn primary" type="button">Search</button>
+            </div>
+            <p id="user-lookup-status" class="muted"></p>
+            <div id="user-lookup-results"></div>
+            <div id="user-profile"></div>
+          </div>
+        </div>
+      </div>
       <div class="user-menu-wrap">
         <button id="user-menu-btn" class="btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="user-menu">
           <span class="user-avatar" aria-hidden="true">👤</span>
@@ -107,28 +134,6 @@
     </div>
     <p id="username-nudge-status" class="muted">3–20 characters, letters, numbers and underscores only.</p>
   </div>
-  <!-- Following -->
-  <section class="card" id="following-section">
-    <div class="row between">
-      <h2>Following</h2>
-    </div>
-    <p class="muted">Builds you follow — open a shared build from its link and tap Follow to add it here. If the owner stops sharing it, it disappears from this list.</p>
-    <div id="following-list"><p class="muted">Loading…</p></div>
-  </section>
-  <!-- User lookup -->
-  <section class="card" id="user-lookup-section">
-    <div class="row between">
-      <h2>Find a user</h2>
-    </div>
-    <p class="muted">Look up a user by their @username to see their public profile — only the builds they have shared. Private cars, emails and maintenance are never shown. Type at least 2 characters, with or without the @.</p>
-    <div class="row">
-      <input id="user-lookup-input" placeholder="@username" autocomplete="off" maxlength="20" aria-label="Look up a user by username">
-      <button id="user-lookup-btn" class="btn primary" type="button">Search</button>
-    </div>
-    <p id="user-lookup-status" class="muted"></p>
-    <div id="user-lookup-results"></div>
-    <div id="user-profile"></div>
-  </section>
   <!-- Garage -->
   <section class="card">
     <div class="row between">
@@ -217,6 +222,22 @@
         <div class="total"><span class="total-num" id="total-planned">£0</span><span class="total-label">Planned estimate</span></div>
         <div class="total"><span class="total-num" id="total-next">—</span><span class="total-label">Next mod up</span></div>
       </div>
+    </section>
+
+    <!-- Photos -->
+    <section class="card" id="photos-section">
+      <div class="row between">
+        <h3>Photos</h3>
+        <span id="photo-count" class="muted"></span>
+      </div>
+      <p class="muted">Photos of this build — up to 10 photos, 5 MB each (JPEG, PNG or WebP). They’re stored in the database, so they survive redeploys, and the first photo is the car’s cover image. Photos of a shared build are visible to anyone with the share link.</p>
+      <div id="photo-gallery" class="photo-gallery"></div>
+      <div class="row photo-upload-row">
+        <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="Choose photos">
+        <input id="photo-caption" placeholder="Caption (optional)" maxlength="200" aria-label="Photo caption">
+        <button id="photo-upload-btn" class="btn primary" type="button">Add photos</button>
+      </div>
+      <p id="photo-status" class="muted"></p>
     </section>
 
     <!-- Car sections — one dropdown, not a tab bar -->
@@ -388,6 +409,15 @@
       <button class="btn primary span2" type="submit" id="feedback-submit">Send feedback</button>
     </form>
   </section>
+</div>
+
+<!-- Photo lightbox (owner gallery + shared view) -->
+<div id="photo-lightbox" class="feedback-overlay hidden" role="dialog" aria-modal="true" aria-label="Photo viewer">
+  <div class="photo-lightbox-inner">
+    <button id="photo-lightbox-close" class="btn" type="button" aria-label="Close photo viewer">✕</button>
+    <img id="photo-lightbox-img" alt="Build photo">
+    <p id="photo-lightbox-caption" class="muted"></p>
+  </div>
 </div>
 
 <script src="/app.js"></script>

@@ -39,9 +39,9 @@ Car Mods app, rebuilt as standalone deployable code.
   lists — only your @username.
 - **Follow builds.** A signed-in user who opens a shared build can tap
   **Follow this build** on it; followed builds appear in the
-  **Following** section at the top of the garage, with the car, the
-  owner's @username, parts fitted, and a link to open the read-only
-  shared build — and an Unfollow button there too. Following never
+  **Following** tab of the **Community** dropdown in the top bar, with
+  the car, the owner's @username, parts fitted, and a link to open
+  the read-only shared build — and an Unfollow button there too. Following never
   makes an unshared car visible: it only works for cars that are
   shared, and if the owner stops sharing, the build disappears from
   followers' Following lists until it is shared again. Following your
@@ -49,8 +49,8 @@ Car Mods app, rebuilt as standalone deployable code.
   can see who follows their car — a follower count and @usernames in
   the Share panel — while other users see only the count.
 - **User lookup.** Signed-in users can look up another user in the
-  **Find a user** section (above the garage): type a username, with
-  or without the @, at least 2 characters. Search returns at most 10
+  **Community** dropdown in the top bar (**Find a user** tab): type a
+  username, with or without the @, at least 2 characters. Search returns at most 10
   matches (username only, plus how many builds they have shared) and
   is rate-limited, so it cannot be used to list all users or harvest
   emails. Tapping a result shows that user's public profile —
@@ -369,7 +369,7 @@ vehicle, and it never scrapes a reg-check website.
 ## Features
 
 - **Usernames and following:** pick a public @username in the account menu (3–20 characters, letters/numbers/underscores, unique, **permanent once set — it can never be changed or removed**); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
-- **User lookup:** find a user by @username in the **Find a user** section, view their public profile (shared builds only), and follow a build from there — see "User lookup" above.
+- **User lookup:** find a user by @username in the **Community** dropdown in the top bar (**Find a user** tab), view their public profile (shared builds only), and follow a build from there — see "User lookup" above.
 - **Banner:** the top of the site is a hero banner (`public/banner.webp` — a wide dark garage shot of a modified hatchback with an orange/pink glow, matching the site's theme, no text in the image) with the "Car Mods" title and tagline overlaid on it, readable via a dark gradient. It crops sensibly on mobile rather than stretching.
 - **Feedback button:** signed-in users can send feedback (Bug / Idea /
   Other, message, optional contact) from the top bar; the admin reads

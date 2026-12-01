@@ -606,7 +606,7 @@ function setupCarForm(form) {
 // that car's exact engine, turbo included.
 const carSearchLabel = (c) => [c.year, c.make, c.model, c.trim, fullEngineType(c.engine_type, c.induction), powerLabel(c.power_ps)].filter(Boolean).join(' ');
 
-let cars = [], parts = [], plans = [], maintenance = [], selectedCarId = null;
+let cars = [], parts = [], plans = [], maintenance = [], photos = [], selectedCarId = null;
 let editingMaintId = null; // id of the maintenance record being edited, or null when adding
 let serviceKitResults = [];
 let currentUser = null;
@@ -640,6 +640,7 @@ function showAuth() {
   $('#admin-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   closeUserMenu();
+  closeCommunityMenu();
   closeFeedback();
   $('#auth-view').classList.remove('hidden');
   setAuthMode(authMode);
@@ -662,6 +663,7 @@ function showApp(user) {
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
   closeUserMenu();
+  closeCommunityMenu();
   // The Admin link only appears for admins — everyone else never sees it.
   $('#admin-link').classList.toggle('hidden', !user.is_admin);
   // Prompt (never force) users without a username to pick one.
@@ -756,6 +758,7 @@ function toggleUserMenu() {
   const btn = $('#user-menu-btn');
   if (!menu || !btn) return;
   const opening = menu.classList.contains('hidden');
+  if (opening) closeCommunityMenu();
   menu.classList.toggle('hidden', !opening);
   btn.setAttribute('aria-expanded', String(opening));
 }
@@ -768,9 +771,56 @@ document.addEventListener('click', (e) => {
   if (wrap && !wrap.contains(e.target)) closeUserMenu();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeUserMenu();
+  if (e.key === 'Escape') { closeUserMenu(); closeCommunityMenu(); }
 });
 $('#admin-link').addEventListener('click', closeUserMenu);
+
+// ---- Top-bar Community dropdown (Following + Find a user) ---------------
+// Same hideaway pattern as the account menu: a "Community" button in
+// the top bar opens a dropdown with two panes — Following (the list
+// from GET /api/following) and Find a user (the username lookup).
+// It closes on tap-away or Escape, and when an "Open build" link is
+// chosen (it opens in a new tab). Follow/unfollow and profile views
+// stay inside the dropdown, so they do not close it.
+function closeCommunityMenu() {
+  const menu = $('#community-menu');
+  const btn = $('#community-menu-btn');
+  if (menu) menu.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+function showCommunityTab(name) {
+  const tab = name === 'lookup' ? 'lookup' : 'following';
+  document.querySelectorAll('.community-tab').forEach((b) => {
+    b.classList.toggle('active', b.dataset.communityTab === tab);
+  });
+  const following = $('#community-pane-following');
+  const lookup = $('#community-pane-lookup');
+  if (following) following.classList.toggle('hidden', tab !== 'following');
+  if (lookup) lookup.classList.toggle('hidden', tab !== 'lookup');
+  if (tab === 'following') loadFollowing();
+}
+function toggleCommunityMenu() {
+  const menu = $('#community-menu');
+  const btn = $('#community-menu-btn');
+  if (!menu || !btn) return;
+  const opening = menu.classList.contains('hidden');
+  if (opening) { closeUserMenu(); showCommunityTab('following'); }
+  menu.classList.toggle('hidden', !opening);
+  btn.setAttribute('aria-expanded', String(opening));
+}
+$('#community-menu-btn').onclick = (e) => {
+  e.stopPropagation();
+  toggleCommunityMenu();
+};
+document.addEventListener('click', (e) => {
+  const wrap = document.querySelector('.community-menu-wrap');
+  if (wrap && !wrap.contains(e.target)) closeCommunityMenu();
+  // "Open build" links open in a new tab — close the menu behind them.
+  if (e.target.closest && e.target.closest('#community-menu a[target="_blank"]')) closeCommunityMenu();
+});
+document.querySelectorAll('.community-tab').forEach((b) => {
+  b.addEventListener('click', () => showCommunityTab(b.dataset.communityTab));
+});
 
 $('#auth-toggle').onclick = (e) => {
   e.preventDefault();
@@ -794,7 +844,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
 });
 $('#logout-btn').onclick = async () => {
   try { await api('/api/auth/logout', 'POST'); } catch (e) { /* already out */ }
-  cars = []; parts = []; plans = []; maintenance = []; serviceKitResults = []; selectedCarId = null;
+  cars = []; parts = []; plans = []; maintenance = []; photos = []; serviceKitResults = []; selectedCarId = null;
   closeFeedback();
   showAuth();
 };
@@ -866,7 +916,10 @@ async function loadCars() {
 function renderCars() {
   $('#car-list').innerHTML = cars.map((c) => {
     const label = [c.year, c.make, c.model, c.trim].filter(Boolean).join(' ');
-    return `<button class="btn ${c.id === selectedCarId ? 'active' : ''}" data-car="${c.id}">${esc(label)}${c.registration ? ' · ' + esc(c.registration) : ''}</button>`;
+    // The first photo is the cover image — shown as a thumbnail on
+    // the garage button when the car has one.
+    const thumb = c.cover_photo_id ? `<img class="car-thumb" src="/api/photos/${c.cover_photo_id}" alt="">` : '';
+    return `<button class="btn ${c.id === selectedCarId ? 'active' : ''}" data-car="${c.id}">${thumb}<span>${esc(label)}${c.registration ? ' · ' + esc(c.registration) : ''}</span></button>`;
   }).join('');
   document.querySelectorAll('#car-list [data-car]').forEach((b) => {
     b.onclick = () => { selectedCarId = Number(b.dataset.car); renderCars(); loadSelected(); };
@@ -879,10 +932,11 @@ async function loadSelected() {
   if (!selectedCarId) { $('#car-detail').classList.add('hidden'); return; }
   const car = cars.find((c) => c.id === selectedCarId);
   try {
-    [parts, plans, maintenance] = await Promise.all([
+    [parts, plans, maintenance, photos] = await Promise.all([
       api(`/api/cars/${selectedCarId}/parts`),
       api(`/api/cars/${selectedCarId}/plans`),
       api(`/api/cars/${selectedCarId}/maintenance`),
+      api(`/api/cars/${selectedCarId}/photos`),
     ]);
   } catch (e) { showDbError('Could not load this car: ' + e.message); return; }
 
@@ -910,6 +964,7 @@ async function loadSelected() {
   renderParts();
   renderPlans();
   renderMaintenance();
+  renderPhotos();
   // Service-kit results are per car — clear them when the car changes.
   serviceKitResults = [];
   const kitBox = $('#service-kit-results');
@@ -917,6 +972,133 @@ async function loadSelected() {
   renderFinderChips();
   renderSimilarCars();
 }
+
+// ---- Build photos (owner) -------------------------------------------------
+// Gallery on the car view: thumbnails, tap to view larger in the
+// lightbox, delete and edit caption for the owner. Uploads are
+// resized in the browser first (max 1600px on the long edge, JPEG
+// quality 0.82) so a phone photo stays small in the database; the
+// server still enforces the 5 MB / 10-photo limits and checks the
+// file type from its magic bytes.
+function openPhotoLightbox(url, caption) {
+  const box = $('#photo-lightbox');
+  const img = $('#photo-lightbox-img');
+  if (!box || !img) { window.open(url, '_blank'); return; }
+  img.src = url;
+  $('#photo-lightbox-caption').textContent = caption || '';
+  box.classList.remove('hidden');
+}
+function closePhotoLightbox() {
+  const box = $('#photo-lightbox');
+  if (box) box.classList.add('hidden');
+  const img = $('#photo-lightbox-img');
+  if (img) img.removeAttribute('src');
+}
+$('#photo-lightbox-close').onclick = closePhotoLightbox;
+$('#photo-lightbox').addEventListener('click', (e) => { if (e.target === $('#photo-lightbox')) closePhotoLightbox(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhotoLightbox(); });
+
+function renderPhotos() {
+  const gallery = $('#photo-gallery');
+  const count = $('#photo-count');
+  if (!gallery) return;
+  if (count) count.textContent = photos.length ? `${photos.length} of 10 photos` : 'No photos yet';
+  gallery.innerHTML = photos.length ? photos.map((p) => `
+    <figure class="photo-item">
+      <img src="${esc(p.url)}" alt="${esc(p.caption || 'Build photo')}" data-photo="${p.id}" loading="lazy">
+      ${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ''}
+      <div class="photo-actions">
+        <button class="btn small" data-photo-caption="${p.id}" type="button">Edit caption</button>
+        <button class="btn small danger" data-photo-del="${p.id}" type="button">Delete</button>
+      </div>
+    </figure>`).join('') : '<p class="muted">No photos yet — add one below.</p>';
+  gallery.querySelectorAll('[data-photo]').forEach((img) => {
+    img.onclick = () => {
+      const p = photos.find((x) => x.id === Number(img.dataset.photo));
+      openPhotoLightbox(img.src, p ? p.caption : '');
+    };
+  });
+  gallery.querySelectorAll('[data-photo-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('Delete this photo? This can’t be undone.')) return;
+      try { await api('/api/photos/' + b.dataset.photoDel, 'DELETE'); await loadSelected(); loadCars(); }
+      catch (e) { alert(e.message); }
+    };
+  });
+  gallery.querySelectorAll('[data-photo-caption]').forEach((b) => {
+    b.onclick = async () => {
+      const p = photos.find((x) => x.id === Number(b.dataset.photoCaption));
+      const caption = prompt('Caption for this photo (leave blank for none):', p ? p.caption || '' : '');
+      if (caption === null) return;
+      try { await api('/api/photos/' + b.dataset.photoCaption, 'PATCH', { caption }); await loadSelected(); }
+      catch (e) { alert(e.message); }
+    };
+  });
+}
+
+// Resizes an image file in the browser to at most 1600px on the long
+// edge and returns a data URL. Falls back to the original file (as a
+// data URL) if the browser cannot decode it — the server still
+// validates type and size.
+function fileToResizedDataUrl(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve(null);
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(reader.result);
+      img.onload = () => {
+        const max = 1600;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        const outType = file.type === 'image/png' ? 'image/png' : file.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
+        canvas.toBlob((blob) => {
+          if (!blob) { resolve(reader.result); return; }
+          const r2 = new FileReader();
+          r2.onload = () => resolve(r2.result);
+          r2.onerror = () => resolve(reader.result);
+          r2.readAsDataURL(blob);
+        }, outType, 0.82);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+$('#photo-upload-btn').onclick = async () => {
+  const input = $('#photo-input');
+  const status = $('#photo-status');
+  const caption = ($('#photo-caption').value || '').trim();
+  const files = [...(input.files || [])];
+  if (!files.length) { status.textContent = 'Choose a photo first.'; return; }
+  if (photos.length + files.length > 10) {
+    status.textContent = `That would take this build over 10 photos — it has ${photos.length} already.`;
+    return;
+  }
+  status.textContent = 'Uploading…';
+  let done = 0;
+  for (const file of files) {
+    try {
+      const data = await fileToResizedDataUrl(file);
+      if (!data) throw new Error('That photo could not be read.');
+      await api(`/api/cars/${selectedCarId}/photos`, 'POST', { data, filename: file.name, caption });
+      done++;
+    } catch (e) {
+      status.textContent = `Uploaded ${done} of ${files.length} — stopped on "${file.name}": ${e.message}`;
+      input.value = '';
+      await loadSelected(); loadCars();
+      return;
+    }
+  }
+  status.textContent = done === 1 ? 'Photo added.' : `${done} photos added.`;
+  $('#photo-caption').value = '';
+  input.value = '';
+  await loadSelected(); loadCars();
+};
 
 // ---- Following (signed-in user) -----------------------------------------
 // Builds the user follows, from GET /api/following — only cars that
@@ -937,7 +1119,7 @@ async function loadFollowing() {
       const owner = f.owner_username ? '@' + f.owner_username : 'a Car Mods user';
       const latest = f.latest_activity ? new Date(f.latest_activity).toLocaleDateString('en-GB') : null;
       return `<div class="part">
-        <div class="row between"><h4>${esc(title)}</h4><span>${f.fitted_count} fitted · ${f.parts_count} parts</span></div>
+        <div class="row between"><h4>${f.cover_photo_id ? `<img class="car-thumb" src="/api/photos/${f.cover_photo_id}" alt=""> ` : ''}${esc(title)}</h4><span>${f.fitted_count} fitted · ${f.parts_count} parts</span></div>
         <div class="meta">Built by ${esc(owner)}${f.engine_type ? ' · ' + esc(fullEngineType(f.engine_type, f.induction)) : ''}${f.power_ps ? ' · ' + esc(powerLabel(f.power_ps)) : ''}${latest ? ' · last updated ' + esc(latest) : ''}</div>
         <div class="row">
           <a class="btn small primary" href="${esc(f.share_path)}" target="_blank" rel="noopener">Open build</a>
@@ -1012,7 +1194,7 @@ async function loadUserProfile(username) {
       ${builds.length ? builds.map((b) => {
         const title = [b.year, b.make, b.model, b.trim].filter(Boolean).join(' ');
         return `<div class="part">
-          <div class="row between"><h4>${esc(title)}</h4><span>${b.fitted_count} fitted · ${b.parts_count} parts</span></div>
+          <div class="row between"><h4>${b.cover_photo_id ? `<img class="car-thumb" src="/api/photos/${b.cover_photo_id}" alt=""> ` : ''}${esc(title)}</h4><span>${b.fitted_count} fitted · ${b.parts_count} parts</span></div>
           <div class="meta">${[fullEngineType(b.engine_type, b.induction), powerLabel(b.power_ps), b.colour].filter(Boolean).map(esc).join(' · ')}</div>
           <div class="meta">👥 <span data-follower-count="${b.id}">${b.follower_count}</span> follower${b.follower_count === 1 ? '' : 's'}</div>
           <div class="row">
@@ -1711,6 +1893,16 @@ async function loadShare(token) {
           <div class="total"><span class="total-num">${sPlans.length}</span><span class="total-label">Plans</span></div>
         </div>
       </section>
+      ${data.photos && data.photos.length ? `<section class="card">
+        <h3>Photos</h3>
+        <div class="photo-gallery">
+          ${data.photos.map((p) => `
+            <figure class="photo-item">
+              <img src="${esc(p.url)}" alt="${esc(p.caption || 'Build photo')}" data-share-photo="${p.id}" loading="lazy">
+              ${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ''}
+            </figure>`).join('')}
+        </div>
+      </section>` : ''}
       <section class="card">
         <h3>Parts</h3>
         ${sParts.length ? sParts.map((p) => `
@@ -1733,6 +1925,13 @@ async function loadShare(token) {
           </div>`;
         }).join('') : '<p class="muted">No mod plans for this car yet.</p>'}
       </section>`;
+    // Shared-build photos: tap a thumbnail to view it larger.
+    document.querySelectorAll('#share-content [data-share-photo]').forEach((img) => {
+      img.onclick = () => {
+        const p = (data.photos || []).find((x) => x.id === Number(img.dataset.sharePhoto));
+        openPhotoLightbox(img.src, p ? p.caption : '');
+      };
+    });
     // Follow / unfollow this build (signed-in visitors only). The
     // button updates in place; the count comes from the server.
     const followBtn = $('#share-follow-btn');
