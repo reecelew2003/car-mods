@@ -178,6 +178,18 @@ input:focus, select:focus, textarea:focus {
 #admin-view h3 { margin:20px 0 4px; }
 #admin-view .totals { margin-top:12px; }
 
+/* Feedback button + form (signed-in users only) */
+#feedback-btn { flex:none; }
+.feedback-overlay {
+  position:fixed; inset:0; z-index:100;
+  background:rgba(5,6,14,.7);
+  display:flex; align-items:flex-start; justify-content:center;
+  padding:80px 16px 16px; overflow-y:auto;
+}
+.feedback-card { width:100%; max-width:520px; margin:0; }
+.feedback-card textarea { min-height:110px; resize:vertical; }
+#feedback-status { margin:0; }
+
 /* Auth + sharing (v2) */
 #user-bar { display:flex; align-items:center; gap:10px; }
 /* Top-bar account hideaway: only a small account button is visible;

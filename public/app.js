@@ -103,6 +103,7 @@ function showAuth() {
   $('#admin-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   closeUserMenu();
+  closeFeedback();
   $('#auth-view').classList.remove('hidden');
   setAuthMode(authMode);
 }
@@ -184,8 +185,57 @@ $('#auth-form').addEventListener('submit', async (e) => {
 $('#logout-btn').onclick = async () => {
   try { await api('/api/auth/logout', 'POST'); } catch (e) { /* already out */ }
   cars = []; parts = []; plans = []; selectedCarId = null;
+  closeFeedback();
   showAuth();
 };
+
+// ---- Feedback -----------------------------------------------------------
+// Signed-in users only (the button lives in the top bar, inside the
+// signed-in user bar, so signed-out / shared-view visitors never see
+// it). Opens a small form — type (Bug / Idea / Other), message, and an
+// optional contact — and saves it via POST /api/feedback. Admins see
+// submitted feedback in the admin panel (loadAdmin).
+function openFeedback() {
+  $('#feedback-modal').classList.remove('hidden');
+  $('#feedback-status').classList.add('hidden');
+  const type = document.querySelector('#feedback-form select[name="type"]');
+  if (type) type.focus();
+}
+function closeFeedback() {
+  const modal = $('#feedback-modal');
+  if (modal) modal.classList.add('hidden');
+}
+$('#feedback-btn').onclick = openFeedback;
+$('#feedback-close').onclick = closeFeedback;
+$('#feedback-modal').addEventListener('click', (e) => {
+  if (e.target === $('#feedback-modal')) closeFeedback();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeFeedback();
+});
+$('#feedback-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const body = Object.fromEntries(f.entries());
+  const status = $('#feedback-status');
+  const submit = $('#feedback-submit');
+  status.classList.add('hidden');
+  submit.disabled = true;
+  submit.textContent = 'Sending…';
+  try {
+    await api('/api/feedback', 'POST', body);
+    e.target.reset();
+    status.textContent = 'Thanks — your feedback has been sent.';
+    status.classList.remove('hidden');
+    setTimeout(closeFeedback, 1500);
+  } catch (err) {
+    status.textContent = err.message;
+    status.classList.remove('hidden');
+  } finally {
+    submit.disabled = false;
+    submit.textContent = 'Send feedback';
+  }
+});
 
 // ---- Garage (owner) -------------------------------------------------------
 async function loadCars() {
@@ -623,6 +673,21 @@ async function loadAdmin() {
     const el = $('#admin-error');
     el.textContent = e.message;
     el.classList.remove('hidden');
+  }
+  // Feedback is loaded separately so a failure here never hides the
+  // visitor stats above. Non-admins get 403 from this endpoint.
+  try {
+    const feedback = await api('/api/admin/feedback');
+    $('#admin-feedback').innerHTML = feedback.length
+      ? feedback.map((f) => `
+        <div class="part">
+          <div class="row between"><h4>${esc(f.type)}</h4><span>${esc(new Date(f.created_at).toLocaleString())}</span></div>
+          <div class="meta">${esc(f.message)}</div>
+          <div class="meta">${esc(f.user_email)}${f.contact ? ' · Contact: ' + esc(f.contact) : ''}</div>
+        </div>`).join('')
+      : '<p class="muted">No feedback yet.</p>';
+  } catch (e) {
+    $('#admin-feedback').innerHTML = `<p class="muted">Feedback could not be loaded (${esc(e.message)}).</p>`;
   }
 }
 

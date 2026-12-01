@@ -27,8 +27,11 @@
 // in a `visits` table (timestamp, page path, and a sha256 hash of the
 // visitor's IP + user-agent — raw IPs are never stored). The first user
 // to sign up is the admin; the ADMIN_EMAIL env var can also name an
-// admin. Only the admin can open /admin and /api/admin/stats. No
-// third-party analytics are used.
+// admin. Only the admin can open /admin and /api/admin/stats.
+// Feedback: signed-in users can send feedback (type + message, optional
+// contact) via POST /api/feedback, stored in a `feedback` table; only
+// the admin can list it (GET /api/admin/feedback). No IPs are stored
+// with feedback.
 const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
@@ -131,6 +134,15 @@ async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       expires_at TIMESTAMPTZ NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS feedback (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      message TEXT NOT NULL,
+      contact TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback(created_at);
     CREATE TABLE IF NOT EXISTS cars (
       id SERIAL PRIMARY KEY,
       make TEXT NOT NULL,
@@ -1048,6 +1060,40 @@ app.get('/api/admin/stats', dbRequired, requireAdmin, asyncHandler(async (req, r
     monthly: monthly.rows,
     recent_visits: recent.rows,
   });
+}));
+
+// ---- Feedback (signed-in users send; admin only lists) ------------------
+// POST /api/feedback: type must be Bug / Idea / Other, message is
+// required (max 2000 chars), contact is optional (max 200 chars —
+// only if the user wants a reply). No IP address is stored with
+// feedback. GET /api/admin/feedback returns the 100 most recent
+// entries with type, message, contact, date and the sender's email —
+// no IPs, no hashes.
+const FEEDBACK_TYPES = ['Bug', 'Idea', 'Other'];
+app.post('/api/feedback', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const type = String(b.type || '').trim();
+  const message = String(b.message || '').trim();
+  const contact = toStrOrNull(b.contact);
+  if (!FEEDBACK_TYPES.includes(type)) return res.status(400).json({ error: 'Pick a feedback type: Bug, Idea or Other.' });
+  if (!message) return res.status(400).json({ error: 'Write a message first.' });
+  if (message.length > 2000) return res.status(400).json({ error: 'Message is too long — keep it under 2000 characters.' });
+  if (contact && contact.length > 200) return res.status(400).json({ error: 'Contact is too long — keep it under 200 characters.' });
+  const { rows } = await pool.query(
+    `INSERT INTO feedback (user_id, type, message, contact)
+     VALUES ($1, $2, $3, $4) RETURNING id, type, message, contact, created_at`,
+    [req.user.id, type, message, contact]
+  );
+  res.status(201).json(rows[0]);
+}));
+
+app.get('/api/admin/feedback', dbRequired, requireAdmin, asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT f.id, f.type, f.message, f.contact, f.created_at, u.email AS user_email
+     FROM feedback f JOIN users u ON u.id = f.user_id
+     ORDER BY f.created_at DESC, f.id DESC LIMIT 100`
+  );
+  res.json(rows);
 }));
 
 // ---- Cars (owner only) ----------------------------------------------------

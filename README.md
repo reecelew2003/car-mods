@@ -104,6 +104,12 @@ Car Mods app, rebuilt as standalone deployable code.
   the car's notes if the notes box is empty. Without a DVLA key the
   lookup button says a key is needed instead of guessing. See
   "Registration lookup" below for how to get a key.
+- **Feedback button.** Signed-in users see a **💬 Feedback** button in
+  the top bar. It opens a small form — type (Bug / Idea / Other),
+  message, and an optional contact if they want a reply — saved in a
+  `feedback` table via `POST /api/feedback`. Only the admin can see
+  submitted feedback, in the admin panel (`GET /api/admin/feedback`,
+  admin only). No IP address is stored with feedback.
 - **Admin panel — visitor tracking.** Every page load is counted
   server-side in a `visits` table: when it happened, which page path
   was loaded (`/`, `/admin`, `/share/<token>`, …), and a visitor
@@ -122,7 +128,10 @@ Car Mods app, rebuilt as standalone deployable code.
   straight to `/admin`. It shows total visits (all time), total unique
   visitors (all time), visits this month, unique visitors this month,
   a monthly breakdown (visits + unique visitors per month, newest
-  first, last 12 months), and the 50 most recent visits (page + time).
+  first, last 12 months), the 50 most recent visits (page + time),
+  and a **Feedback** section listing the newest feedback sent from
+  the app (type, message, sender's email, optional contact, date —
+  newest first, up to 100).
 - **Who is admin:** the **first user to sign up is automatically the
   admin** — so sign up first yourself before sharing the link. Anyone
   else who signs up is a normal user: they get `403 — Admin access
@@ -164,6 +173,25 @@ listings are ever invented. The endpoint is
 `GET /api/similar-cars?carId=<id>` (signed in only, your own car only;
 a car with no make/model returns a message saying to add those first).
 
+## Feedback
+
+Signed-in users see a **💬 Feedback** button in the top bar (it is
+inside the signed-in user bar, so signed-out visitors and people
+opening a share link never see it). It opens a small form:
+
+- **Type** — Bug, Idea or Other
+- **Message** — required, up to 2000 characters
+- **Contact** — optional, up to 200 characters, only if the user
+  wants a reply
+
+Submitting saves it in the `feedback` table (`POST /api/feedback`,
+signed in only). The admin sees submitted feedback in the admin
+panel, in a **Feedback** section under the visitor stats — newest
+first, up to 100 entries, each with its type, message, the sender's
+email, the optional contact, and the date
+(`GET /api/admin/feedback`, admin only — everyone else gets 403).
+No IP address is stored with feedback.
+
 ## Registration lookup
 
 Add Car has a **Look up by registration** box at the top. Type a UK
@@ -203,6 +231,9 @@ vehicle, and it never scrapes a reg-check website.
 
 ## Features
 
+- **Feedback button:** signed-in users can send feedback (Bug / Idea /
+  Other, message, optional contact) from the top bar; the admin reads
+  it in the admin panel — see "Feedback" above.
 - **Garage:** add multiple cars (make, model, year, trim/spec, registration,
   colour, notes), switch between them, edit and delete. Make, model and
   year are dropdowns: pick a common make, then a model for that make,
@@ -238,7 +269,7 @@ vehicle, and it never scrapes a reg-check website.
 - Node.js 18+ + Express — serves the single-page frontend (plain
   HTML/CSS/JS in `public/`, no build step) and a REST API.
 - Postgres via `DATABASE_URL` — tables (`users`, `sessions`, `cars`,
-  `parts`, `plans`, `visits`) are created on startup if they do not
+  `parts`, `plans`, `visits`, `feedback`) are created on startup if they do not
   exist. Upgrading from v1: the startup migration adds `user_id`,
   `share_token` and `shared` to `cars`. Cars created under v1 have no
   owner, so they belong to nobody and are never listed for any user —
@@ -253,6 +284,8 @@ vehicle, and it never scrapes a reg-check website.
   `POST /api/cars/:id/regenerate-share`,
   `GET /api/share/:token` (public, read-only),
   `GET /api/admin/stats` (admin only — 403 for everyone else),
+  `POST /api/feedback` (signed in only — send feedback),
+  `GET /api/admin/feedback` (admin only — list submitted feedback),
   `GET /api/finder/wheelbase?q=<query>` (signed in only — live
   Wheelbase Alloys listings for wheel searches, see above),
   `GET /api/finder/wheelbase-fitment?carId=<id>&size=<inch>`

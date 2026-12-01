@@ -14,6 +14,7 @@
       <p class="tagline">Track parts &amp; plans for any car — your garage is private to you.</p>
     </div>
     <div id="user-bar" class="hidden">
+      <button id="feedback-btn" class="btn" type="button">💬 Feedback</button>
       <div class="user-menu-wrap">
         <button id="user-menu-btn" class="btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="user-menu">
           <span class="user-avatar" aria-hidden="true">👤</span>
@@ -71,6 +72,9 @@
       <div id="admin-monthly"><p class="muted">Loading…</p></div>
       <h3>Recent visits</h3>
       <div id="admin-recent"><p class="muted">Loading…</p></div>
+      <h3>Feedback</h3>
+      <p class="muted">Feedback sent from the app by signed-in users — newest first. Only admins can see this.</p>
+      <div id="admin-feedback"><p class="muted">Loading…</p></div>
     </div>
   </section>
 
@@ -257,6 +261,29 @@
   <p id="empty-state" class="muted">No cars yet — add your first car above.</p>
   </div>
 </main>
+
+<!-- Feedback form (signed-in users only) -->
+<div id="feedback-modal" class="feedback-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
+  <section class="card feedback-card">
+    <div class="row between">
+      <h2 id="feedback-title">💬 Feedback</h2>
+      <button id="feedback-close" class="btn" type="button" aria-label="Close feedback form">✕</button>
+    </div>
+    <p class="muted">Found a bug, got an idea, or just want to say something? It goes straight to the admin.</p>
+    <form id="feedback-form" class="form-grid">
+      <select name="type" class="span2" required>
+        <option value="">What is this about?...</option>
+        <option>Bug</option>
+        <option>Idea</option>
+        <option>Other</option>
+      </select>
+      <textarea name="message" class="span2" rows="5" placeholder="Tell us what happened, or what you'd like to see..." required maxlength="2000"></textarea>
+      <input name="contact" class="span2" type="text" placeholder="Contact (optional — only if you want a reply)" maxlength="200" autocomplete="email">
+      <p id="feedback-status" class="muted span2 hidden"></p>
+      <button class="btn primary span2" type="submit" id="feedback-submit">Send feedback</button>
+    </form>
+  </section>
+</div>
 
 <script src="/app.js"></script>
 </body>
