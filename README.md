@@ -135,9 +135,10 @@ Car Mods app, rebuilt as standalone deployable code.
 - **Admin panel — visitor tracking.** Only signed-in users' page
   loads are counted, server-side in a `visits` table: when it happened,
   which page path was loaded (`/`, `/admin`, …), and the signed-in
-  user's account, so the admin's recent-visits list can show their
-  email. Signed-out, guest and share-link visits are **not logged at
-  all** — no visit row is created for them. **What is NOT tracked:**
+  user's account, so the admin's visitor list can show their email
+  and how many times they have visited. Signed-out, guest and
+  share-link visits are **not logged at all** — no visit row is
+  created for them. **What is NOT tracked:**
   raw IP addresses are never stored (no IP or user-agent is used for
   tracking at all), there is no fingerprinting — visits are linked
   only to the signed-in account — and no third-party analytics
@@ -153,8 +154,11 @@ Car Mods app, rebuilt as standalone deployable code.
   straight to `/admin`. It has two tabs: **Visitors** — total visits
   (all time), total unique visitors (all time), visits this month,
   unique visitors this month, a monthly breakdown (visits + unique
-  visitors per month, newest first, last 12 months) and the 50 most
-  recent visits (page, when, and the signed-in visitor's email).
+  visitors per month, newest first, last 12 months) and a visitor
+  list grouped by signed-in account — one row per visitor email,
+  with their total number of visits and their last visit, most
+  visits first (up to 50 visitors). One visitor who loaded 30 pages
+  appears once, with 30 visits, instead of 30 separate rows.
   Only signed-in visits are counted — signed-out, guest and
   share-link visits are not logged and never appear here.
   **Feedback** — the newest feedback sent from the app (type,

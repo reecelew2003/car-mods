@@ -175,7 +175,7 @@ input:focus, select:focus, textarea:focus {
 .admin-table td:nth-child(2), .admin-table td:nth-child(3),
 .admin-table th:nth-child(2), .admin-table th:nth-child(3) { text-align:right; }
 .admin-table tr:last-child td { border-bottom:none; }
-#admin-recent .admin-table th:nth-child(2), #admin-recent .admin-table td:nth-child(2) { text-align:left; }
+#admin-visitors .admin-table th:nth-child(1), #admin-visitors .admin-table td:nth-child(1) { text-align:left; }
 #admin-view h3 { margin:20px 0 4px; }
 #admin-view .totals { margin-top:12px; }
 /* Admin tabs (Visitors / Feedback) — same look as the garage tabs, but

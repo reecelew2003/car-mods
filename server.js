@@ -66,8 +66,9 @@ app.use(loadSession);
 // ---- Visit tracking (no third-party analytics) --------------------------
 // ONLY signed-in users' real page loads are logged in the `visits`
 // table: when it happened, which page path was loaded, and the
-// signed-in user's id, so the admin's recent-visits list can show
-// their email. Signed-out, guest and share-link page loads are NOT
+// signed-in user's id, so the admin's visitor list can show their
+// email and how many times they have visited. Signed-out, guest and
+// share-link page loads are NOT
 // logged at all — recordVisit returns early and no row is created.
 // The visitor identifier is the sha256 hash of the user's id,
 // peppered with SESSION_SECRET. Raw IPs are never stored and no IP
@@ -1072,13 +1073,17 @@ app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
 // (distinct user_id), so repeat visits from the same account count
 // once. "This month" means the current calendar month in the database
 // server's timezone (UTC on Railway). Monthly breakdown covers the
-// last 12 months, newest first. Recent visits list page paths, times
-// and the visitor's account email (from the stored user_id). All four
-// queries filter to user_id IS NOT NULL, so any pre-change guest rows
-// (logged before visits became signed-in only) are excluded from the
-// totals. No visitor hashes and no IPs are ever returned.
+// last 12 months, newest first. The visitor list is grouped by
+// signed-in account — one row per visitor email, with how many times
+// they have visited in total and when they last visited — sorted by
+// visit count descending, then by last visit. It is not a row per
+// page load: one visitor who loaded 30 pages appears once, with
+// visits = 30. All four queries filter to user_id IS NOT NULL, so
+// any pre-change guest rows (logged before visits became signed-in
+// only) are excluded from the totals. No visitor hashes and no IPs
+// are ever returned.
 app.get('/api/admin/stats', dbRequired, requireAdmin, asyncHandler(async (req, res) => {
-  const [total, thisMonth, monthly, recent] = await Promise.all([
+  const [total, thisMonth, monthly, visitors] = await Promise.all([
     pool.query(`SELECT COUNT(*)::int AS visits, COUNT(DISTINCT user_id)::int AS uniques FROM visits WHERE user_id IS NOT NULL`),
     pool.query(`SELECT COUNT(*)::int AS visits, COUNT(DISTINCT user_id)::int AS uniques
                 FROM visits WHERE user_id IS NOT NULL AND visited_at >= date_trunc('month', NOW())`),
@@ -1090,10 +1095,15 @@ app.get('/api/admin/stats', dbRequired, requireAdmin, asyncHandler(async (req, r
                 GROUP BY date_trunc('month', visited_at)
                 ORDER BY date_trunc('month', visited_at) DESC
                 LIMIT 12`),
-    pool.query(`SELECT v.path, v.visited_at, u.email AS visitor_email
+    pool.query(`SELECT u.email AS visitor_email,
+                       COUNT(*)::int AS visits,
+                       MAX(v.visited_at) AS last_visit,
+                       MIN(v.visited_at) AS first_visit
                 FROM visits v JOIN users u ON u.id = v.user_id
                 WHERE v.user_id IS NOT NULL
-                ORDER BY v.visited_at DESC, v.id DESC LIMIT 50`),
+                GROUP BY u.id, u.email
+                ORDER BY visits DESC, last_visit DESC
+                LIMIT 50`),
   ]);
   res.json({
     total_visits: total.rows[0].visits,
@@ -1101,7 +1111,7 @@ app.get('/api/admin/stats', dbRequired, requireAdmin, asyncHandler(async (req, r
     this_month_visits: thisMonth.rows[0].visits,
     this_month_unique_visitors: thisMonth.rows[0].uniques,
     monthly: monthly.rows,
-    recent_visits: recent.rows,
+    visitors: visitors.rows,
   });
 }));
 

@@ -749,9 +749,14 @@ async function loadAdmin() {
         stats.monthly.map((m) => `<tr><td>${esc(m.month)}</td><td>${m.visits}</td><td>${m.uniques}</td></tr>`).join('') +
         '</table>'
       : '<p class="muted">No signed-in visits recorded yet.</p>';
-    $('#admin-recent').innerHTML = stats.recent_visits.length
-      ? `<table class="admin-table"><tr><th>Page</th><th>Visitor</th><th>When</th></tr>` +
-        stats.recent_visits.map((v) => `<tr><td>${esc(v.path)}</td><td>${esc(v.visitor_email || '—')}</td><td>${esc(new Date(v.visited_at).toLocaleString())}</td></tr>`).join('') +
+    // Visitors, grouped by signed-in account: one row per visitor
+    // email, with their total visit count and last visit — most
+    // visits first. (The server groups the rows; this just renders
+    // them, falling back to the older per-load field if present.)
+    const visitors = stats.visitors || [];
+    $('#admin-visitors').innerHTML = visitors.length
+      ? `<table class="admin-table"><tr><th>Visitor</th><th>Visits</th><th>Last visit</th></tr>` +
+        visitors.map((v) => `<tr><td>${esc(v.visitor_email || '—')}</td><td>${v.visits}</td><td>${esc(new Date(v.last_visit).toLocaleString())}</td></tr>`).join('') +
         '</table>'
       : '<p class="muted">No signed-in visits recorded yet.</p>';
   } catch (e) {
