@@ -32,10 +32,15 @@ const CAR_MAKES = {
 // The engine type is included in part-finder and similar-car searches
 // for that car, so results are filtered to that exact engine.
 const ENGINE_TYPES = [
-  '1.0 Petrol', '1.2 Petrol', '1.4 Petrol', '1.5 Petrol', '1.6 Petrol',
-  '1.8 Petrol', '2.0 Petrol', '2.5 Petrol', '3.0 Petrol',
-  '1.5 Diesel', '1.6 Diesel', '2.0 Diesel', '2.2 Diesel', '3.0 Diesel',
-  '1.0 Hybrid', '1.5 Hybrid', '1.8 Hybrid', '2.0 Hybrid', '2.5 Hybrid',
+  '0.9 Petrol', '1.0 Petrol', '1.1 Petrol', '1.2 Petrol', '1.3 Petrol',
+  '1.4 Petrol', '1.5 Petrol', '1.6 Petrol', '1.8 Petrol', '2.0 Petrol',
+  '2.2 Petrol', '2.3 Petrol', '2.4 Petrol', '2.5 Petrol', '2.7 Petrol',
+  '2.8 Petrol', '3.0 Petrol', '3.5 Petrol', '4.0 Petrol', '5.0 Petrol',
+  '1.3 Diesel', '1.5 Diesel', '1.6 Diesel', '1.9 Diesel', '2.0 Diesel',
+  '2.2 Diesel', '2.3 Diesel', '2.4 Diesel', '2.5 Diesel', '2.7 Diesel',
+  '3.0 Diesel',
+  '1.0 Hybrid', '1.3 Hybrid', '1.5 Hybrid', '1.6 Hybrid', '1.8 Hybrid',
+  '2.0 Hybrid', '2.3 Hybrid', '2.5 Hybrid', '3.5 Hybrid',
   'Electric',
 ];
 // Forced induction — picked separately from engine size + fuel, so
