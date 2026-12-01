@@ -162,6 +162,7 @@ async function initDb() {
       year INTEGER,
       trim TEXT,
       engine_type TEXT,
+      induction TEXT,
       registration TEXT,
       colour TEXT,
       notes TEXT,
@@ -204,6 +205,7 @@ async function initDb() {
   // listed for any user — they are invisible, not leaked.
   await pool.query(`
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS engine_type TEXT;
+    ALTER TABLE cars ADD COLUMN IF NOT EXISTS induction TEXT;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS share_token TEXT UNIQUE;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT FALSE;
@@ -223,6 +225,25 @@ const toIntOrNull = (v) => (v === '' || v === null || v === undefined ? null : p
 const toStrOrNull = (v) => (v === '' || v === null || v === undefined ? null : String(v).trim());
 const today = () => new Date().toISOString().slice(0, 10);
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+// Full engine label: engine size + fuel, with the forced-induction
+// type inserted before the fuel where it applies, e.g. "1.6 Petrol"
+// + "Turbo" -> "1.6 Turbo Petrol". Naturally aspirated adds nothing
+// (it is the default), an engine that already says Turbo /
+// Supercharged is left alone so it is never doubled, and Electric
+// cars have no induction type to add.
+function fullEngineType(engineType, induction) {
+  const engine = String(engineType || '').trim();
+  if (!engine) return null;
+  const ind = String(induction || '').trim();
+  if (!ind || ind === 'Naturally aspirated') return engine;
+  if (/turbo|supercharg/i.test(engine)) return engine;
+  if (/^electric/i.test(engine)) return engine;
+  const words = engine.split(/\s+/);
+  if (words.length < 2) return engine + ' ' + ind;
+  const fuel = words.pop();
+  return [...words, ind, fuel].join(' ');
+}
 
 const PART_STATUSES = ['watching', 'wanted', 'ordered', 'delivered', 'fitted'];
 const PLAN_STATUSES = ['Idea', 'Researching', 'Ready to buy', 'In progress', 'Done'];
@@ -765,11 +786,12 @@ app.get('/api/similar-cars', dbRequired, requireAuth, asyncHandler(async (req, r
   const make = (car.make || '').trim();
   const model = (car.model || '').trim();
   const trim = (car.trim || '').trim();
-  const engineType = (car.engine_type || '').trim();
+  const engineType = fullEngineType(car.engine_type, car.induction);
+  const induction = (car.induction || '').trim();
   const year = car.year ? Number(car.year) : null;
   if (!make || !model) {
     return res.json({
-      car: { id: car.id, make, model, trim, engine_type: engineType, year },
+      car: { id: car.id, make, model, trim, engine_type: engineType, induction, year },
       query: null,
       links: [],
       message: 'Add a make and model to this car first — similar-car searches need both.',
@@ -777,8 +799,8 @@ app.get('/api/similar-cars', dbRequired, requireAuth, asyncHandler(async (req, r
   }
 
   // Search text: make + model + trim + engine type, e.g.
-  // "Volkswagen Golf GTI 2.0 Petrol" — so the searches are filtered to
-  // this car's exact engine, not just its model.
+  // "Volkswagen Golf GTI 2.0 Turbo Petrol" — so the searches are
+  // filtered to this car's exact engine, not just its model.
   const queryParts = [make, model, trim, engineType].filter(Boolean);
   const query = queryParts.join(' ');
   // Year window: ±2 years around the car's year, when known.
@@ -811,7 +833,7 @@ app.get('/api/similar-cars', dbRequired, requireAuth, asyncHandler(async (req, r
   ];
 
   res.json({
-    car: { id: car.id, make, model, trim, engine_type: engineType, year },
+    car: { id: car.id, make, model, trim, engine_type: engineType, induction, year },
     query,
     year_from: yearFrom,
     year_to: yearTo,
@@ -1007,7 +1029,7 @@ app.get('/api/auth/me', dbRequired, (req, res) => {
 // order history.
 app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, make, model, year, trim, engine_type, colour, notes, created_at
+    `SELECT id, make, model, year, trim, engine_type, induction, colour, notes, created_at
      FROM cars WHERE share_token = $1 AND shared = TRUE`,
     [req.params.token]
   );
@@ -1105,12 +1127,12 @@ app.get('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
 }));
 
 app.post('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
-  const { make, model, year, trim, engine_type, registration, colour, notes } = req.body || {};
+  const { make, model, year, trim, engine_type, induction, registration, colour, notes } = req.body || {};
   if (!make || !model) return res.status(400).json({ error: 'Choose a make and model for the car.' });
   const { rows } = await pool.query(
-    `INSERT INTO cars (user_id, make, model, year, trim, engine_type, registration, colour, notes)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-    [req.user.id, String(make).trim(), String(model).trim(), toIntOrNull(year), toStrOrNull(trim), toStrOrNull(engine_type), toStrOrNull(registration), toStrOrNull(colour), toStrOrNull(notes)]
+    `INSERT INTO cars (user_id, make, model, year, trim, engine_type, induction, registration, colour, notes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [req.user.id, String(make).trim(), String(model).trim(), toIntOrNull(year), toStrOrNull(trim), toStrOrNull(engine_type), toStrOrNull(induction), toStrOrNull(registration), toStrOrNull(colour), toStrOrNull(notes)]
   );
   res.status(201).json(rows[0]);
 }));
@@ -1121,13 +1143,14 @@ app.patch('/api/cars/:id', dbRequired, requireAuth, asyncHandler(async (req, res
   const b = req.body || {};
   const { rows } = await pool.query(
     `UPDATE cars SET make = $2, model = $3, year = $4, trim = $5,
-       engine_type = $6, registration = $7, colour = $8, notes = $9 WHERE id = $1 RETURNING *`,
+       engine_type = $6, induction = $7, registration = $8, colour = $9, notes = $10 WHERE id = $1 RETURNING *`,
     [req.params.id,
      b.make !== undefined ? String(b.make).trim() : c.make,
      b.model !== undefined ? String(b.model).trim() : c.model,
      b.year !== undefined ? toIntOrNull(b.year) : c.year,
      b.trim !== undefined ? toStrOrNull(b.trim) : c.trim,
      b.engine_type !== undefined ? toStrOrNull(b.engine_type) : c.engine_type,
+     b.induction !== undefined ? toStrOrNull(b.induction) : c.induction,
      b.registration !== undefined ? toStrOrNull(b.registration) : c.registration,
      b.colour !== undefined ? toStrOrNull(b.colour) : c.colour,
      b.notes !== undefined ? toStrOrNull(b.notes) : c.notes]

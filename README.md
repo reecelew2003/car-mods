@@ -103,18 +103,25 @@ Car Mods app, rebuilt as standalone deployable code.
   the car's notes if the notes box is empty. Without a DVLA key the
   lookup button says a key is needed instead of guessing. See
   "Registration lookup" below for how to get a key.
-- **Engine type filters searches.** When a car has an engine type set,
+- **Engine type and turbo options filter searches.** When a car has an engine type set,
   part-finder searches for that car include it (e.g. "2014 Ford Fiesta
-  ST 1.6 Petrol coilovers"), and the Similar cars tab includes it in
+  ST 1.6 Turbo Petrol coilovers"), and the Similar cars tab includes it in
   its eBay and Facebook Marketplace searches, so results are filtered
-  to that exact engine instead of the model in general. AutoTrader's
+  to that exact engine instead of the model in general. The engine is
+  recorded as size + fuel (e.g. "1.6 Petrol") plus a separate
+  Turbo / induction choice — Naturally aspirated, Turbo, Twin-turbo,
+  Supercharged or Twincharged — so "1.6 Petrol" + "Turbo" becomes
+  "1.6 Turbo Petrol" in searches and on the car's spec plate. Cars
+  with no engine or induction set search exactly as before, and
+  Naturally aspirated adds nothing to the label. AutoTrader's
   search URL has no engine filter, so its link does not include the
   engine — check it on the listing. Wheelbase fitment is by vehicle
   variant and year, so the engine type is shown with the fitment
-  result but does not change the PCD. Cars with no engine type set
-  search exactly as before. The DVLA registration lookup also suggests
+  result but does not change the PCD. The DVLA registration lookup also suggests
   an engine type from the capacity and fuel it returns (e.g. 1596cc
-  Petrol -> "1.6 Petrol"), which you can change before saving.
+  Petrol -> "1.6 Petrol"), which you can change before saving — DVLA
+  does not say whether an engine is turbocharged, so pick the
+  Turbo / induction option by hand after a lookup.
 - **Feedback button.** Signed-in users see a **💬 Feedback** button in
   the top bar. It opens a small form — type (Bug / Idea / Other),
   message, and an optional contact if they want a reply — saved in a
@@ -256,11 +263,13 @@ vehicle, and it never scrapes a reg-check website.
   Other, message, optional contact) from the top bar; the admin reads
   it in the admin panel — see "Feedback" above.
 - **Garage:** add multiple cars (make, model, year, trim/spec, engine type,
-  registration, colour, notes), switch between them, edit and delete.
-  Make, model, year and engine type are dropdowns: pick a common make,
-  then a model for that make, then a year (1990 to the current year) and
-  an engine type (size + fuel, e.g. "1.6 Petrol", or "Electric") — each
-  with an "Other…" option that lets you type your own make, model or
+  turbo / induction, registration, colour, notes), switch between them, edit and delete.
+  Make, model, year, engine type and turbo / induction are dropdowns: pick a common make,
+  then a model for that make, then a year (1990 to the current year),
+  an engine type (size + fuel, e.g. "1.6 Petrol", or "Electric") and
+  a turbo / induction option (Naturally aspirated, Turbo, Twin-turbo,
+  Supercharged or Twincharged) — each engine choice with an "Other…"
+  option that lets you type your own make, model or
   engine instead (e.g. "1.6 EcoBoost Petrol"). The parts finder's
   by-car picker is a dropdown of your garage cars too.
 - **Spec plate per car:** live totals — spent so far, parts fitted, planned

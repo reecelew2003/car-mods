@@ -38,6 +38,28 @@ const ENGINE_TYPES = [
   '1.0 Hybrid', '1.5 Hybrid', '1.8 Hybrid', '2.0 Hybrid', '2.5 Hybrid',
   'Electric',
 ];
+// Forced induction — picked separately from engine size + fuel, so
+// "1.6 Petrol" + "Turbo" is "1.6 Turbo Petrol" without duplicating
+// every engine type. Naturally aspirated is the default and adds
+// nothing to the label; Electric cars have no induction type.
+const INDUCTION_TYPES = [
+  'Naturally aspirated', 'Turbo', 'Twin-turbo', 'Supercharged', 'Twincharged',
+];
+// Full engine label, mirroring fullEngineType() in server.js: the
+// induction type goes before the fuel, e.g. "1.6 Turbo Petrol".
+// An engine that already says Turbo / Supercharged is left alone.
+const fullEngineType = (engineType, induction) => {
+  const engine = String(engineType || '').trim();
+  if (!engine) return null;
+  const ind = String(induction || '').trim();
+  if (!ind || ind === 'Naturally aspirated') return engine;
+  if (/turbo|supercharg/i.test(engine)) return engine;
+  if (/^electric/i.test(engine)) return engine;
+  const words = engine.split(/\s+/);
+  if (words.length < 2) return engine + ' ' + ind;
+  const fuel = words.pop();
+  return [...words, ind, fuel].join(' ');
+};
 const CURRENT_YEAR = new Date().getFullYear();
 function fillSelect(sel, options, placeholder, allowOther = true) {
   sel.innerHTML = (placeholder ? `<option value="">${esc(placeholder)}</option>` : '') +
@@ -47,12 +69,14 @@ function fillSelect(sel, options, placeholder, allowOther = true) {
 function setupCarForm(form) {
   const makeSel = form.elements.make, modelSel = form.elements.model, yearSel = form.elements.year;
   const engineSel = form.elements.engine_type;
+  const inductionSel = form.elements.induction;
   const makeOther = form.querySelector('[name="make_other"]');
   const modelOther = form.querySelector('[name="model_other"]');
   const engineOther = form.querySelector('[name="engine_other"]');
   fillSelect(makeSel, Object.keys(CAR_MAKES), 'Make…');
   fillSelect(yearSel, Array.from({ length: CURRENT_YEAR - 1989 }, (_, i) => String(CURRENT_YEAR - i)), 'Year…', false);
   if (engineSel) fillSelect(engineSel, ENGINE_TYPES, 'Engine type…');
+  if (inductionSel) fillSelect(inductionSel, INDUCTION_TYPES, 'Turbo / induction…', false);
   const setEngine = (value) => {
     if (!engineSel) return;
     if (!value) { engineSel.value = ''; engineOther.classList.add('hidden'); }
@@ -90,6 +114,7 @@ function setupCarForm(form) {
     syncModels(CAR_MAKES[car.make] ? car.make : '', car.model || '');
     yearSel.value = car.year ? String(car.year) : '';
     if (car.engine_type !== undefined) setEngine(car.engine_type || '');
+    if (inductionSel) inductionSel.value = (car.induction && INDUCTION_TYPES.includes(car.induction)) ? car.induction : '';
   };
   form._vehicleBody = () => {
     const make = makeSel.value === 'Other' ? (makeOther.value || '').trim() : makeSel.value;
@@ -97,14 +122,15 @@ function setupCarForm(form) {
     const engine_type = engineSel
       ? (engineSel.value === 'Other' ? (engineOther.value || '').trim() : (engineSel.value || null))
       : null;
-    return { make, model, year: yearSel.value ? Number(yearSel.value) : null, engine_type };
+    const induction = inductionSel ? (inductionSel.value || null) : null;
+    return { make, model, year: yearSel.value ? Number(yearSel.value) : null, engine_type, induction };
   };
 }
 
 // Full label for a car, including engine type when set — used for
 // search queries (parts finder, similar cars) so they are filtered to
-// that car's exact engine.
-const carSearchLabel = (c) => [c.year, c.make, c.model, c.trim, c.engine_type].filter(Boolean).join(' ');
+// that car's exact engine, turbo included.
+const carSearchLabel = (c) => [c.year, c.make, c.model, c.trim, fullEngineType(c.engine_type, c.induction)].filter(Boolean).join(' ');
 
 let cars = [], parts = [], plans = [], selectedCarId = null;
 let currentUser = null;
@@ -311,7 +337,7 @@ async function loadSelected() {
   } catch (e) { showDbError('Could not load this car: ' + e.message); return; }
 
   $('#spec-title').textContent = [car.year, car.make, car.model, car.trim].filter(Boolean).join(' ');
-  $('#spec-meta').textContent = [car.registration, car.engine_type, car.colour].filter(Boolean).join(' · ');
+  $('#spec-meta').textContent = [car.registration, fullEngineType(car.engine_type, car.induction), car.colour].filter(Boolean).join(' · ');
   $('#spec-notes').textContent = car.notes || '';
   renderSharePanel(car);
 
@@ -663,7 +689,7 @@ function renderFinderChips() {
   // Pick-a-car dropdown for the finder (garage cars, not free text).
   const sel = $('#finder-car-select');
   sel.innerHTML = '<option value="">Any car</option>' +
-    cars.map((c) => `<option value="${c.id}">${esc([c.year, c.make, c.model, c.trim, c.engine_type].filter(Boolean).join(' '))}</option>`).join('');
+    cars.map((c) => `<option value="${c.id}">${esc([c.year, c.make, c.model, c.trim, fullEngineType(c.engine_type, c.induction)].filter(Boolean).join(' '))}</option>`).join('');
   sel.value = car ? String(car.id) : '';
   $('#finder-chips').innerHTML = FINDER_CATEGORIES.map((cat) =>
     `<button class="chip" data-cat="${esc(cat)}">${esc(cat)}</button>`).join('');
@@ -757,7 +783,7 @@ async function loadShare(token) {
     $('#share-content').innerHTML = `
       <section class="card spec">
         <h2>${esc(title)}</h2>
-        <p class="muted">${[car.engine_type, car.colour].filter(Boolean).map(esc).join(' · ')}</p>
+        <p class="muted">${[fullEngineType(car.engine_type, car.induction), car.colour].filter(Boolean).map(esc).join(' · ')}</p>
         ${car.notes ? `<p class="muted">${esc(car.notes)}</p>` : ''}
         <div class="totals">
           <div class="total"><span class="total-num">${gbp(spent)}</span><span class="total-label">Spent so far</span></div>
