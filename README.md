@@ -276,6 +276,16 @@ anything else.
   (signed in only, your own cars only — 401 when signed out, 404 for
   another user's car).
 
+## Photos — add photos to a build
+
+On a car's page, the **Photos** section (above the Section dropdown) lets the owner add photos of the build.
+
+- **Limits:** up to 10 photos per car, 5 MB each, JPEG, PNG or WebP only. Photos are resized in the browser first (max 1600px on the long edge) so phone photos stay small.
+- **Storage:** photos are stored as binary data in Postgres (`car_photos` table), not as files on disk — Railway's disk is wiped on every redeploy, so files there would disappear, but the database survives. Deleting a car deletes its photos with it (ON DELETE CASCADE).
+- **Gallery:** thumbnails in the Photos section — tap one to view it larger. Each photo can have a caption (set when uploading, or edited later), and the owner can delete photos. The first photo is the car's cover image: it shows as a thumbnail on the garage list, in Following, and on user profiles.
+- **Sharing:** photos of a shared build are visible to anyone with the share link, in the share view's Photos section. Photos of a private (unshared) car are never exposed — the photo endpoint returns 404 for anyone but the owner, and the share endpoint only includes photos for shared cars.
+- **Safety:** the server checks each upload's file type from its magic bytes (never from the filename or a client-supplied type), so a renamed non-image file is rejected. Endpoints: `GET/POST /api/cars/:carId/photos`, `PATCH/DELETE /api/photos/:id`, `GET /api/photos/:id` (owner, or anyone when the car is shared — 401 when signed out for the owner endpoints, 404 for another user's car or a private car's photo).
+
 ## Service kit finder
 
 At the bottom of the **Maintenance** section, **Find service kits**
@@ -369,6 +379,7 @@ vehicle, and it never scrapes a reg-check website.
 ## Features
 
 - **Usernames and following:** pick a public @username in the account menu (3–20 characters, letters/numbers/underscores, unique, **permanent once set — it can never be changed or removed**); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
+- **Photos:** add photos to a build (up to 10 per car, 5 MB each, JPEG/PNG/WebP, stored in Postgres so they survive redeploys), with captions, a gallery with a lightbox, and the first photo as the car's cover image. Photos of shared builds are visible on the share link; private cars' photos are never exposed — see "Photos" above.
 - **User lookup:** find a user by @username in the **Community** dropdown in the top bar (**Find a user** tab), view their public profile (shared builds only), and follow a build from there — see "User lookup" above.
 - **Banner:** the top of the site is a hero banner (`public/banner.webp` — a wide dark garage shot of a modified hatchback with an orange/pink glow, matching the site's theme, no text in the image) with the "Car Mods" title and tagline overlaid on it, readable via a dark gradient. It crops sensibly on mobile rather than stretching.
 - **Feedback button:** signed-in users can send feedback (Bug / Idea /
@@ -433,7 +444,7 @@ vehicle, and it never scrapes a reg-check website.
 - Node.js 18+ + Express — serves the single-page frontend (plain
   HTML/CSS/JS in `public/`, no build step) and a REST API.
 - Postgres via `DATABASE_URL` — tables (`users`, `sessions`, `cars`,
-  `parts`, `plans`, `maintenance`, `visits`, `feedback`, `follows`) are created on startup if they do not
+  `parts`, `plans`, `maintenance`, `visits`, `feedback`, `follows`, `car_photos`) are created on startup if they do not
   exist. Upgrading from v1: the startup migration adds `user_id`,
   `share_token` and `shared` to `cars`. Cars created under v1 have no
   owner, so they belong to nobody and are never listed for any user —
@@ -479,6 +490,8 @@ vehicle, and it never scrapes a reg-check website.
   `GET/POST /api/cars/:carId/parts`, `PATCH/DELETE /api/parts/:id`,
   `GET/POST /api/cars/:carId/plans`, `PATCH/DELETE /api/plans/:id`,
   `GET/POST /api/cars/:carId/maintenance`, `PATCH/DELETE /api/maintenance/:id`,
+  `GET/POST /api/cars/:carId/photos`, `PATCH/DELETE /api/photos/:id`,
+  `GET /api/photos/:id` (owner, or anyone when the car is shared),
   `GET /api/finder/service-kits?carId=<id>` (signed in only — service
   kits for one of your cars, cheapest first, with honest search links
   when eBay blocks the live fetch; see "Service kit finder"),
@@ -595,6 +608,7 @@ You need a Railway account and a GitHub account.
   Alloys for wheel searches, where real listings are fetched live
   from Wheelbase (see above) — if Wheelbase blocks the fetch or
   changes its API, those listings fall back to a link.
+- **Photos are stored in Postgres, not object storage.** That keeps them safe across redeploys without a new service, but each photo counts against the database size — 10 photos per car at up to 5 MB each is the cap, and the browser resizes uploads first so most are far smaller.
 - **Service-kit finder is usually links, not live listings.** It tries
   to fetch eBay UK search results live, cheapest first, but eBay's
   bot protection returns 403 to automated requests from this server

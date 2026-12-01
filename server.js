@@ -63,6 +63,17 @@
 // @username plus their currently shared builds only — never private
 // cars, emails or user_ids, and capped / rate-limited so it cannot
 // be used to enumerate users.
+//
+// Photos: the owner of a car can add photos to a build (`car_photos`
+// table, stored as bytea in Postgres — Railway's disk is ephemeral,
+// so files on disk would be wiped by a redeploy, but the database
+// is not). Up to 10 photos per car, 5 MB each, JPEG/PNG/WebP only —
+// the type is checked from the file's magic bytes, never from its
+// extension or a client-supplied content type. Photos are served
+// only to the owner, or to anyone when the car is shared; photos of
+// a private car are never exposed. Uploads are sent as base64 JSON
+// (no new dependency), resized in the browser first so they stay
+// small. The first photo is the car's cover image.
 const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
@@ -84,6 +95,11 @@ if (!process.env.SESSION_SECRET) {
 // user with that email is admin too, even if they signed up later.
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 
+// Photo uploads are base64 JSON and can be larger than the normal
+// 256kb API limit — this route-specific parser (registered first)
+// accepts up to 8 MB for photo uploads only; the global parser below
+// skips bodies that are already parsed.
+app.use('/api/cars/:carId/photos', express.json({ limit: '8mb' }));
 app.use(express.json({ limit: '256kb' }));
 
 // Session loading runs before visit logging, so a signed-in visitor's
@@ -235,6 +251,16 @@ async function initDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_follows_follower ON follows(follower_user_id);
     CREATE INDEX IF NOT EXISTS idx_follows_car ON follows(car_id);
+    CREATE TABLE IF NOT EXISTS car_photos (
+      id SERIAL PRIMARY KEY,
+      car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+      filename TEXT NOT NULL,
+      content_type TEXT NOT NULL,
+      data BYTEA NOT NULL,
+      caption TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_car_photos_car_id ON car_photos(car_id);
     CREATE TABLE IF NOT EXISTS parts (
       id SERIAL PRIMARY KEY,
       car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
@@ -463,6 +489,43 @@ async function ownCarForMaintenance(userId, maintenanceId) {
      WHERE m.id = $1 AND c.user_id = $2`, [maintenanceId, userId]);
   return rows[0] || null;
 }
+// Returns the car a photo belongs to, only if the user owns that car.
+async function ownCarForPhoto(userId, photoId) {
+  const { rows } = await pool.query(
+    `SELECT c.* FROM car_photos p JOIN cars c ON c.id = p.car_id
+     WHERE p.id = $1 AND c.user_id = $2`, [photoId, userId]);
+  return rows[0] || null;
+}
+
+// ---- Photos: type/size validation ---------------------------------------
+// Photos are JPEG, PNG or WebP only, max 5 MB, max 10 per car. The
+// type is detected from the file's magic bytes — never from the
+// filename, extension or a client-supplied content type — so a
+// renamed executable or script cannot be smuggled in as a photo.
+const MAX_PHOTOS_PER_CAR = 10;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+function detectImageType(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+// Public photo metadata — never includes the binary data or the
+// owner's email / user_id. The binary is only served by
+// GET /api/photos/:id, which checks access first.
+function photoMeta(row) {
+  return {
+    id: row.id,
+    car_id: row.car_id,
+    filename: row.filename,
+    content_type: row.content_type,
+    caption: row.caption || null,
+    created_at: row.created_at,
+    url: '/api/photos/' + row.id,
+  };
+}
+const COVER_PHOTO_SQL = `(SELECT id FROM car_photos WHERE car_id = c.id ORDER BY created_at ASC, id ASC LIMIT 1) AS cover_photo_id`;
 
 // Maintenance field validation. parseMileage / parseCost return null
 // for an empty value, the number when valid, and undefined when the
@@ -1229,6 +1292,12 @@ app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
   const plans = await pool.query(
     `SELECT id, title, category, priority, est_cost_pence, target_date, status, notes
      FROM plans WHERE car_id = $1 ORDER BY created_at ASC, id ASC`, [car.id]);
+  // Photos of a shared build are public to anyone with the link
+  // (metadata only here — the binary comes from /api/photos/:id,
+  // which also checks that the car is shared).
+  const photos = await pool.query(
+    `SELECT id, car_id, filename, content_type, caption, created_at
+     FROM car_photos WHERE car_id = $1 ORDER BY created_at ASC, id ASC`, [car.id]);
   // Follow info: everyone sees the count; only the owner sees WHO
   // follows (their @usernames). The viewer's own follow state is
   // included when they are signed in — the share page is public, so
@@ -1252,7 +1321,7 @@ app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
   }
   // Never expose the owner's email (or user_id) on a public view.
   const { user_id, ...publicCar } = car;
-  res.json({ car: publicCar, parts: parts.rows, plans: plans.rows, owner_username: car.owner_username || null, follower_count: followerCount, following, followers });
+  res.json({ car: publicCar, parts: parts.rows, plans: plans.rows, photos: photos.rows.map(photoMeta), owner_username: car.owner_username || null, follower_count: followerCount, following, followers });
 }));
 
 // ---- Follows: follow a shared build, Following feed ---------------------
@@ -1275,6 +1344,7 @@ app.get('/api/following', dbRequired, requireAuth, asyncHandler(async (req, res)
   const { rows } = await pool.query(
     `SELECT c.id, c.make, c.model, c.year, c.trim, c.engine_type, c.induction, c.power_ps,
             c.colour, c.share_token, c.created_at, u.username AS owner_username,
+            ${COVER_PHOTO_SQL},
             (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id AND p.status = 'fitted') AS fitted_count,
             (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id) AS parts_count,
             (SELECT COUNT(*)::int FROM plans pl WHERE pl.car_id = c.id) AS plans_count,
@@ -1395,6 +1465,7 @@ app.get('/api/users/:username', dbRequired, requireAuth, asyncHandler(async (req
   const { rows: builds } = await pool.query(
     `SELECT c.id, c.make, c.model, c.year, c.trim, c.engine_type, c.induction, c.power_ps,
             c.colour, c.share_token, c.created_at,
+            ${COVER_PHOTO_SQL},
             (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id AND p.status = 'fitted') AS fitted_count,
             (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id) AS parts_count,
             (SELECT COUNT(*)::int FROM follows f WHERE f.car_id = c.id) AS follower_count,
@@ -1499,8 +1570,10 @@ app.get('/api/admin/feedback', dbRequired, requireAdmin, asyncHandler(async (req
 
 // ---- Cars (owner only) ----------------------------------------------------
 app.get('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  // cover_photo_id is the first photo of the car (its cover image);
+  // the binary itself is never included in the list response.
   const { rows } = await pool.query(
-    'SELECT * FROM cars WHERE user_id = $1 ORDER BY created_at ASC, id ASC', [req.user.id]);
+    `SELECT c.*, ${COVER_PHOTO_SQL} FROM cars c WHERE user_id = $1 ORDER BY created_at ASC, id ASC`, [req.user.id]);
   res.json(rows);
 }));
 
@@ -1818,6 +1891,98 @@ app.delete('/api/maintenance/:id', dbRequired, requireAuth, asyncHandler(async (
   res.json({ ok: true });
 }));
 
+// ---- Car photos (owner upload/list/delete; public serve for shared) ----
+// Photos are stored as bytea in Postgres so they survive Railway
+// redeploys (Railway's disk does not). Uploads arrive as base64 JSON:
+// { data: "data:image/jpeg;base64,..." | "<bare base64>", filename,
+//   caption? } — the browser resizes images before sending, so most
+// uploads are well under the 5 MB limit. The file type is checked
+// from the magic bytes, never from the filename or a client header.
+app.get('/api/cars/:carId/photos', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
+  const { rows } = await pool.query(
+    `SELECT id, car_id, filename, content_type, caption, created_at
+     FROM car_photos WHERE car_id = $1 ORDER BY created_at ASC, id ASC`, [req.params.carId]);
+  res.json(rows.map(photoMeta));
+}));
+
+app.post('/api/cars/:carId/photos', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
+  const { rows: countRows } = await pool.query(
+    'SELECT COUNT(*)::int AS n FROM car_photos WHERE car_id = $1', [req.params.carId]);
+  if (countRows[0].n >= MAX_PHOTOS_PER_CAR) {
+    return res.status(400).json({ error: `This build already has ${MAX_PHOTOS_PER_CAR} photos — delete one before adding another.` });
+  }
+  const b = req.body || {};
+  const raw = String(b.data || '').trim();
+  if (!raw) return res.status(400).json({ error: 'Choose a photo to upload.' });
+  const base64 = raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw;
+  if (!/^[A-Za-z0-9+/=]+$/.test(base64.replace(/\s+/g, ''))) {
+    return res.status(400).json({ error: 'That photo could not be read — try uploading it again.' });
+  }
+  let buf;
+  try { buf = Buffer.from(base64, 'base64'); } catch (e) {
+    return res.status(400).json({ error: 'That photo could not be read — try uploading it again.' });
+  }
+  if (!buf.length) return res.status(400).json({ error: 'That photo is empty.' });
+  if (buf.length > MAX_PHOTO_BYTES) return res.status(400).json({ error: 'That photo is over 5 MB — pick a smaller one.' });
+  const contentType = detectImageType(buf);
+  if (!contentType) return res.status(400).json({ error: 'Only JPEG, PNG or WebP photos are allowed.' });
+  const caption = toStrOrNull(b.caption);
+  if (caption && caption.length > 200) return res.status(400).json({ error: 'Caption is too long — keep it under 200 characters.' });
+  const ext = contentType === 'image/png' ? '.png' : contentType === 'image/webp' ? '.webp' : '.jpg';
+  const filename = (String(b.filename || 'photo').split(/[\\/]/).pop() || 'photo')
+    .replace(/[^\w.\- ]+/g, '').trim().slice(0, 80) || 'photo';
+  const safeName = filename.includes('.') ? filename : filename + ext;
+  const { rows } = await pool.query(
+    `INSERT INTO car_photos (car_id, filename, content_type, data, caption)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id, car_id, filename, content_type, caption, created_at`,
+    [req.params.carId, safeName, contentType, buf, caption]
+  );
+  res.status(201).json(photoMeta(rows[0]));
+}));
+
+// Serves one photo's binary. Access: the owner, or anyone when the
+// car is shared. Anything else (including a private car viewed by
+// another signed-in user) gets 404 — the same as if it did not
+// exist — so photo ids cannot be used to probe for private builds.
+app.get('/api/photos/:id', dbRequired, asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT p.data, p.content_type, c.user_id, c.shared
+     FROM car_photos p JOIN cars c ON c.id = p.car_id WHERE p.id = $1`, [req.params.id]);
+  const row = rows[0];
+  if (!row) return res.status(404).json({ error: 'Photo not found.' });
+  const isOwner = req.user && req.user.id === row.user_id;
+  if (!isOwner && !row.shared) return res.status(404).json({ error: 'Photo not found.' });
+  res.setHeader('Content-Type', row.content_type);
+  res.setHeader('Content-Length', row.data.length);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.send(row.data);
+}));
+
+app.patch('/api/photos/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const car = await ownCarForPhoto(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'Photo not found.' });
+  const caption = toStrOrNull((req.body || {}).caption);
+  if (caption && caption.length > 200) return res.status(400).json({ error: 'Caption is too long — keep it under 200 characters.' });
+  const { rows } = await pool.query(
+    `UPDATE car_photos SET caption = $2 WHERE id = $1
+     RETURNING id, car_id, filename, content_type, caption, created_at`,
+    [req.params.id, caption]
+  );
+  res.json(photoMeta(rows[0]));
+}));
+
+app.delete('/api/photos/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const car = await ownCarForPhoto(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'Photo not found.' });
+  await pool.query('DELETE FROM car_photos WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
 // ---- Service-kit finder (signed-in users only) --------------------------
 // Finds service kits (oil + oil filter + air filter + fuel filter …)
 // for one of the user's own cars. The search text is built from that
@@ -1963,7 +2128,10 @@ app.get('/api/finder/service-kits', dbRequired, requireAuth, asyncHandler(async 
 // ---- Errors / SPA fallback ----------------------------------------------
 app.use((err, req, res, next) => {
   console.error(err);
-  res.status(500).json({ error: 'Server error: ' + err.message });
+  // Body-parser errors (e.g. a photo upload over the size limit)
+  // carry their own status — respect it instead of always 500.
+  const status = err.status && Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+  res.status(status).json({ error: status === 413 ? 'That upload is too large.' : 'Server error: ' + err.message });
 });
 
 app.get('*', (req, res) => {
