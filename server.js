@@ -45,6 +45,16 @@
 // service-kit listings live for that exact car, cheapest first, and
 // falls back to honest eBay UK / Google Shopping search links when
 // eBay blocks the fetch — see that endpoint below.
+//
+// Usernames + following: users can pick a public username (3–20
+// chars, letters/digits/underscore, stored lowercase, unique
+// case-insensitively) shown as @username on shared builds, in the
+// top bar and in admin lists, falling back to their email when they
+// have not picked one. A signed-in user can follow a shared car
+// (`follows` table); following never makes an unshared car visible,
+// and unsharing a car cuts followers' access until it is shared
+// again. Emails are never shown to other users on share views or in
+// Following lists — only @usernames.
 const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
@@ -208,6 +218,15 @@ async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_maintenance_car_id ON maintenance(car_id);
+    CREATE TABLE IF NOT EXISTS follows (
+      id SERIAL PRIMARY KEY,
+      follower_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (follower_user_id, car_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_follows_follower ON follows(follower_user_id);
+    CREATE INDEX IF NOT EXISTS idx_follows_car ON follows(car_id);
     CREATE TABLE IF NOT EXISTS parts (
       id SERIAL PRIMARY KEY,
       car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
@@ -240,6 +259,9 @@ async function initDb() {
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS share_token TEXT UNIQUE;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower
+      ON users (lower(username)) WHERE username IS NOT NULL;
     ALTER TABLE visits ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
     CREATE INDEX IF NOT EXISTS idx_visits_user_id ON visits(user_id);
     CREATE INDEX IF NOT EXISTS idx_cars_user_id ON cars(user_id);
@@ -293,6 +315,30 @@ function parsePowerPs(v) {
 
 const PART_STATUSES = ['watching', 'wanted', 'ordered', 'delivered', 'fitted'];
 const PLAN_STATUSES = ['Idea', 'Researching', 'Ready to buy', 'In progress', 'Done'];
+// Public usernames: 3–20 chars, letters, digits and underscores only,
+// stored lowercase so uniqueness is case-insensitive. Returns the
+// normalised username, null for an empty value (clearing it), or
+// undefined when the value is present but invalid.
+const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
+function parseUsername(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  const clean = String(v).trim().toLowerCase();
+  if (!USERNAME_RE.test(clean)) return undefined;
+  return clean;
+}
+async function usernameTaken(username, exceptUserId) {
+  const { rows } = await pool.query(
+    'SELECT id FROM users WHERE lower(username) = $1 AND id <> $2',
+    [username, exceptUserId || -1]);
+  return !!rows[0];
+}
+// Public display name for a user: @username when set, otherwise the
+// email. Only ever used where the viewer is allowed to see it —
+// share views and Following lists show @username only (never email).
+function displayName(user) {
+  if (!user) return null;
+  return user.username ? '@' + user.username : user.email;
+}
 const MAINTENANCE_TYPES = ['Oil change', 'Interim service', 'Full service', 'MOT', 'Brake service', 'Coolant', 'Other'];
 // Common oil grades — the frontend offers these plus an "Other" box for
 // anything else; the server stores whatever text was sent.
@@ -347,12 +393,12 @@ async function loadSession(req, res, next) {
   if (parsed && pool) {
     try {
       const { rows } = await pool.query(
-        `SELECT s.user_id, u.id, u.email, u.is_admin FROM sessions s
+        `SELECT s.user_id, u.id, u.email, u.username, u.is_admin FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.id = $1 AND s.token_hash = $2 AND s.expires_at > NOW()`,
         [parsed.sessionId, sha256(parsed.token)]
       );
-      if (rows[0]) req.user = { id: rows[0].id, email: rows[0].email, is_admin: !!rows[0].is_admin };
+      if (rows[0]) req.user = { id: rows[0].id, email: rows[0].email, username: rows[0].username || null, is_admin: !!rows[0].is_admin };
     } catch (e) {
       console.error('Session lookup failed:', e.message);
     }
@@ -1049,12 +1095,20 @@ app.get('/api/lookup/reg', dbRequired, requireAuth, asyncHandler(async (req, res
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 app.post('/api/auth/signup', dbRequired, asyncHandler(async (req, res) => {
-  const { email, password } = req.body || {};
+  const { email, password, username } = req.body || {};
   if (!email || !EMAIL_RE.test(String(email).trim())) {
     return res.status(400).json({ error: 'Enter a valid email address.' });
   }
   if (!password || String(password).length < 8) {
     return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  }
+  // Optional username at sign-up — same rules as changing it later.
+  const cleanUsername = parseUsername(username);
+  if (cleanUsername === undefined) {
+    return res.status(400).json({ error: 'Username must be 3–20 characters, letters, numbers and underscores only.' });
+  }
+  if (cleanUsername && await usernameTaken(cleanUsername, -1)) {
+    return res.status(409).json({ error: 'That username is already taken — pick another one.' });
   }
   const cleanEmail = String(email).trim().toLowerCase();
   const existing = await pool.query('SELECT id FROM users WHERE email = $1', [cleanEmail]);
@@ -1066,12 +1120,12 @@ app.post('/api/auth/signup', dbRequired, asyncHandler(async (req, res) => {
   const makeAdmin = countRows[0].n === 0 || cleanEmail === ADMIN_EMAIL;
   const hash = await bcrypt.hash(String(password), 10);
   const { rows } = await pool.query(
-    'INSERT INTO users (email, password_hash, is_admin) VALUES ($1, $2, $3) RETURNING id, email, is_admin',
-    [cleanEmail, hash, makeAdmin]
+    'INSERT INTO users (email, password_hash, is_admin, username) VALUES ($1, $2, $3, $4) RETURNING id, email, username, is_admin',
+    [cleanEmail, hash, makeAdmin, cleanUsername]
   );
   const user = rows[0];
   await createSession(res, req, user.id);
-  res.status(201).json({ id: user.id, email: user.email, is_admin: isAdminUser(user) });
+  res.status(201).json({ id: user.id, email: user.email, username: user.username || null, is_admin: isAdminUser(user) });
 }));
 
 app.post('/api/auth/login', dbRequired, asyncHandler(async (req, res) => {
@@ -1086,7 +1140,7 @@ app.post('/api/auth/login', dbRequired, asyncHandler(async (req, res) => {
     return res.status(401).json({ error: 'Email or password is incorrect.' });
   }
   await createSession(res, req, user.id);
-  res.json({ id: user.id, email: user.email, is_admin: isAdminUser(user) });
+  res.json({ id: user.id, email: user.email, username: user.username || null, is_admin: isAdminUser(user) });
 }));
 
 app.post('/api/auth/logout', dbRequired, asyncHandler(async (req, res) => {
@@ -1098,8 +1152,30 @@ app.post('/api/auth/logout', dbRequired, asyncHandler(async (req, res) => {
 
 app.get('/api/auth/me', dbRequired, (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
-  res.json({ id: req.user.id, email: req.user.email, is_admin: isAdminUser(req.user) });
+  res.json({ id: req.user.id, email: req.user.email, username: req.user.username || null, is_admin: isAdminUser(req.user) });
 });
+
+// ---- Profile: set / change username ---------------------------------------
+// Signed-in user only. Username is optional — existing users without
+// one keep working and are never locked out; this endpoint just lets
+// them pick one (or clear it with an empty value). 3–20 chars,
+// letters/digits/underscore, stored lowercase, unique
+// case-insensitively — 400 for an invalid name, 409 when taken.
+app.patch('/api/auth/profile', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const cleanUsername = parseUsername((req.body || {}).username);
+  if (cleanUsername === undefined) {
+    return res.status(400).json({ error: 'Username must be 3–20 characters, letters, numbers and underscores only.' });
+  }
+  if (cleanUsername && await usernameTaken(cleanUsername, req.user.id)) {
+    return res.status(409).json({ error: 'That username is already taken — pick another one.' });
+  }
+  const { rows } = await pool.query(
+    'UPDATE users SET username = $2 WHERE id = $1 RETURNING id, email, username, is_admin',
+    [req.user.id, cleanUsername]
+  );
+  const user = rows[0];
+  res.json({ id: user.id, email: user.email, username: user.username || null, is_admin: isAdminUser(user) });
+}));
 
 // ---- Public share view (read-only, no sign-in) --------------------------
 // Returns one shared car + its parts/plans. Order and tracking refs are
@@ -1109,8 +1185,10 @@ app.get('/api/auth/me', dbRequired, (req, res) => {
 // garages or service history leak through a share link.
 app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, make, model, year, trim, engine_type, induction, power_ps, colour, notes, created_at
-     FROM cars WHERE share_token = $1 AND shared = TRUE`,
+    `SELECT c.id, c.user_id, c.make, c.model, c.year, c.trim, c.engine_type, c.induction, c.power_ps, c.colour, c.notes, c.created_at,
+            u.username AS owner_username
+     FROM cars c LEFT JOIN users u ON u.id = c.user_id
+     WHERE c.share_token = $1 AND c.shared = TRUE`,
     [req.params.token]
   );
   const car = rows[0];
@@ -1122,7 +1200,118 @@ app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
   const plans = await pool.query(
     `SELECT id, title, category, priority, est_cost_pence, target_date, status, notes
      FROM plans WHERE car_id = $1 ORDER BY created_at ASC, id ASC`, [car.id]);
-  res.json({ car, parts: parts.rows, plans: plans.rows });
+  // Follow info: everyone sees the count; only the owner sees WHO
+  // follows (their @usernames). The viewer's own follow state is
+  // included when they are signed in — the share page is public, so
+  // a signed-out visitor gets following: false and a log-in prompt
+  // in the frontend instead of a button.
+  const { rows: countRows } = await pool.query(
+    'SELECT COUNT(*)::int AS n FROM follows WHERE car_id = $1', [car.id]);
+  const followerCount = countRows[0].n;
+  let following = false;
+  let followers = null;
+  if (req.user) {
+    const { rows: mine } = await pool.query(
+      'SELECT id FROM follows WHERE follower_user_id = $1 AND car_id = $2', [req.user.id, car.id]);
+    following = !!mine[0];
+  }
+  if (req.user && req.user.id === car.user_id) {
+    const { rows: fr } = await pool.query(
+      `SELECT u.username FROM follows f JOIN users u ON u.id = f.follower_user_id
+       WHERE f.car_id = $1 ORDER BY f.created_at ASC, f.id ASC`, [car.id]);
+    followers = fr.map((r) => r.username || null);
+  }
+  // Never expose the owner's email (or user_id) on a public view.
+  const { user_id, ...publicCar } = car;
+  res.json({ car: publicCar, parts: parts.rows, plans: plans.rows, owner_username: car.owner_username || null, follower_count: followerCount, following, followers });
+}));
+
+// ---- Follows: follow a shared build, Following feed ---------------------
+// Following never makes a car visible: a follow only works on a car
+// that is already shared, and only while it stays shared. If the
+// owner turns sharing off (or regenerates the link — the token is
+// not part of the follow), followers lose access: the Following feed
+// only lists cars that are still shared, and the follow-status
+// endpoint returns 404 for an unshared car. Following your own car
+// is rejected (400) — it would only clutter your own feed.
+// The owner can see who follows their car (GET /api/cars/:id/
+// followers, owner only); everyone else sees only the count.
+async function visibleSharedCar(carId) {
+  const { rows } = await pool.query(
+    'SELECT * FROM cars WHERE id = $1 AND shared = TRUE', [carId]);
+  return rows[0] || null;
+}
+
+app.get('/api/following', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT c.id, c.make, c.model, c.year, c.trim, c.engine_type, c.induction, c.power_ps,
+            c.colour, c.share_token, c.created_at, u.username AS owner_username,
+            (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id AND p.status = 'fitted') AS fitted_count,
+            (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id) AS parts_count,
+            (SELECT COUNT(*)::int FROM plans pl WHERE pl.car_id = c.id) AS plans_count,
+            (SELECT MAX(updated_at) FROM parts p WHERE p.car_id = c.id) AS latest_activity,
+            f.created_at AS followed_at
+     FROM follows f
+     JOIN cars c ON c.id = f.car_id
+     LEFT JOIN users u ON u.id = c.user_id
+     WHERE f.follower_user_id = $1 AND c.shared = TRUE
+     ORDER BY f.created_at DESC, f.id DESC`,
+    [req.user.id]);
+  // Owner email is never included — only @username (or null).
+  res.json(rows.map(({ share_token, ...rest }) => ({
+    ...rest,
+    share_path: share_token ? `/share/${share_token}` : null,
+  })));
+}));
+
+app.get('/api/follows/:carId', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const carId = Number(req.params.carId);
+  const car = await ownCar(req.user.id, carId);
+  if (!car) {
+    const shared = await visibleSharedCar(carId);
+    if (!shared) return res.status(404).json({ error: 'This build is not shared (any more).' });
+  }
+  const { rows: countRows } = await pool.query(
+    'SELECT COUNT(*)::int AS n FROM follows WHERE car_id = $1', [carId]);
+  const { rows: mine } = await pool.query(
+    'SELECT id FROM follows WHERE follower_user_id = $1 AND car_id = $2', [req.user.id, carId]);
+  res.json({ car_id: carId, following: !!mine[0], follower_count: countRows[0].n });
+}));
+
+app.post('/api/follows/:carId', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const carId = Number(req.params.carId);
+  const own = await ownCar(req.user.id, carId);
+  if (own) return res.status(400).json({ error: 'That is your own build — you already see it in your garage.' });
+  const shared = await visibleSharedCar(carId);
+  if (!shared) return res.status(404).json({ error: 'This build is not shared (any more).' });
+  await pool.query(
+    'INSERT INTO follows (follower_user_id, car_id) VALUES ($1, $2) ON CONFLICT (follower_user_id, car_id) DO NOTHING',
+    [req.user.id, carId]);
+  const { rows: countRows } = await pool.query(
+    'SELECT COUNT(*)::int AS n FROM follows WHERE car_id = $1', [carId]);
+  res.status(201).json({ car_id: carId, following: true, follower_count: countRows[0].n });
+}));
+
+app.delete('/api/follows/:carId', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const carId = Number(req.params.carId);
+  await pool.query(
+    'DELETE FROM follows WHERE follower_user_id = $1 AND car_id = $2', [req.user.id, carId]);
+  const { rows: countRows } = await pool.query(
+    'SELECT COUNT(*)::int AS n FROM follows WHERE car_id = $1', [carId]);
+  res.json({ car_id: carId, following: false, follower_count: countRows[0].n });
+}));
+
+app.get('/api/cars/:id/followers', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const car = await ownCar(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'Car not found.' });
+  const { rows } = await pool.query(
+    `SELECT u.username, f.created_at AS followed_at
+     FROM follows f JOIN users u ON u.id = f.follower_user_id
+     WHERE f.car_id = $1 ORDER BY f.created_at ASC, f.id ASC`, [req.params.id]);
+  // Only @usernames (or null for users who have not picked one) —
+  // the owner's own view is the one place follower emails are never
+  // needed, so they are not returned at all.
+  res.json({ car_id: car.id, follower_count: rows.length, followers: rows.map((r) => r.username || null) });
 }));
 
 // ---- Admin: visitor stats (admin only) ---------------------------------
@@ -1154,13 +1343,13 @@ app.get('/api/admin/stats', dbRequired, requireAdmin, asyncHandler(async (req, r
                 GROUP BY date_trunc('month', visited_at)
                 ORDER BY date_trunc('month', visited_at) DESC
                 LIMIT 12`),
-    pool.query(`SELECT u.email AS visitor_email,
+    pool.query(`SELECT u.email AS visitor_email, u.username AS visitor_username,
                        COUNT(*)::int AS visits,
                        MAX(v.visited_at) AS last_visit,
                        MIN(v.visited_at) AS first_visit
                 FROM visits v JOIN users u ON u.id = v.user_id
                 WHERE v.user_id IS NOT NULL
-                GROUP BY u.id, u.email
+                GROUP BY u.id, u.email, u.username
                 ORDER BY visits DESC, last_visit DESC
                 LIMIT 50`),
   ]);
@@ -1201,7 +1390,7 @@ app.post('/api/feedback', dbRequired, requireAuth, asyncHandler(async (req, res)
 
 app.get('/api/admin/feedback', dbRequired, requireAdmin, asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT f.id, f.type, f.message, f.contact, f.created_at, u.email AS user_email
+    `SELECT f.id, f.type, f.message, f.contact, f.created_at, u.email AS user_email, u.username AS user_username
      FROM feedback f JOIN users u ON u.id = f.user_id
      ORDER BY f.created_at DESC, f.id DESC LIMIT 100`
   );

@@ -22,6 +22,26 @@ Car Mods app, rebuilt as standalone deployable code.
   views. Maintenance records are never shown on shared views at all —
   no costs, garages or service history leak through a share link.
   There is no public list or browse of other users' cars.
+- **Usernames.** Pick a username in the account menu (top bar) — 3–20
+  characters, letters, numbers and underscores, stored lowercase, unique
+  across the app. It is shown publicly as **@username** on shared builds
+  ("Built by @username"), in the top bar, and in the admin's visitor and
+  feedback lists (falling back to the email when no username is set).
+  Existing users without a username keep working exactly as before and
+  are never locked out — the app just prompts them to pick one. Your
+  email is never shown to other users on share views or in Following
+  lists — only your @username.
+- **Follow builds.** A signed-in user who opens a shared build can tap
+  **Follow this build** on it; followed builds appear in the
+  **Following** section at the top of the garage, with the car, the
+  owner's @username, parts fitted, and a link to open the read-only
+  shared build — and an Unfollow button there too. Following never
+  makes an unshared car visible: it only works for cars that are
+  shared, and if the owner stops sharing, the build disappears from
+  followers' Following lists until it is shared again. Following your
+  own car is not allowed (it is already in your garage). The owner
+  can see who follows their car — a follower count and @usernames in
+  the Share panel — while other users see only the count.
 - **No personal data is seeded.** A new account starts with an empty
   garage — no cars, parts or plans — and adds their own car. No data,
   parts, prices or orders from any private app are included anywhere
@@ -161,10 +181,12 @@ Car Mods app, rebuilt as standalone deployable code.
   with their total number of visits and their last visit, most
   visits first (up to 50 visitors). One visitor who loaded 30 pages
   appears once, with 30 visits, instead of 30 separate rows.
+  Visitors are shown as @username when they have picked one, otherwise
+  by email.
   Only signed-in visits are counted — signed-out, guest and
   share-link visits are not logged and never appear here.
   **Feedback** — the newest feedback sent from the app (type,
-  message, sender's email, optional contact, date — newest first,
+  message, sender's @username or email, optional contact, date — newest first,
   up to 100).
 - **Who is admin:** the **first user to sign up is automatically the
   admin** — so sign up first yourself before sharing the link. Anyone
@@ -327,6 +349,7 @@ vehicle, and it never scrapes a reg-check website.
 
 ## Features
 
+- **Usernames and following:** pick a public @username in the account menu (3–20 characters, letters/numbers/underscores, unique); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
 - **Banner:** the top of the site is a hero banner (`public/banner.webp` — a wide dark garage shot of a modified hatchback with an orange/pink glow, matching the site's theme, no text in the image) with the "Car Mods" title and tagline overlaid on it, readable via a dark gradient. It crops sensibly on mobile rather than stretching.
 - **Feedback button:** signed-in users can send feedback (Bug / Idea /
   Other, message, optional contact) from the top bar; the admin reads
@@ -389,7 +412,7 @@ vehicle, and it never scrapes a reg-check website.
 - Node.js 18+ + Express — serves the single-page frontend (plain
   HTML/CSS/JS in `public/`, no build step) and a REST API.
 - Postgres via `DATABASE_URL` — tables (`users`, `sessions`, `cars`,
-  `parts`, `plans`, `maintenance`, `visits`, `feedback`) are created on startup if they do not
+  `parts`, `plans`, `maintenance`, `visits`, `feedback`, `follows`) are created on startup if they do not
   exist. Upgrading from v1: the startup migration adds `user_id`,
   `share_token` and `shared` to `cars`. Cars created under v1 have no
   owner, so they belong to nobody and are never listed for any user —
@@ -398,9 +421,18 @@ vehicle, and it never scrapes a reg-check website.
   existing users keep `is_admin = false`, so set `ADMIN_EMAIL` to
   name an admin (see "Admin panel" above). The `maintenance` table is
   created on startup for all installs; deleting a car deletes its
-  maintenance records with it (ON DELETE CASCADE).
+  maintenance records with it (ON DELETE CASCADE). The startup
+  migration also adds `username` to `users` (unique, case-insensitive,
+  nullable — existing users keep working without one) and creates the
+  `follows` table; deleting a user or a car deletes their follows
+  (ON DELETE CASCADE).
 - API: `POST /api/auth/signup`, `POST /api/auth/login`,
   `POST /api/auth/logout`, `GET /api/auth/me`,
+  `PATCH /api/auth/profile` (signed in only — set/change username),
+  `GET /api/following` (signed in only — builds you follow),
+  `GET/POST/DELETE /api/follows/:carId` (signed in only — follow status,
+  follow, unfollow a shared build),
+  `GET /api/cars/:id/followers` (owner only — who follows your car),
   `GET/POST/PATCH/DELETE /api/cars` (owner only),
   `POST /api/cars/:id/share`, `POST /api/cars/:id/unshare`,
   `POST /api/cars/:id/regenerate-share`,

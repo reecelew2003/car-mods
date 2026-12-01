@@ -660,12 +660,46 @@ function showApp(user) {
   $('#admin-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
-  $('#user-email').textContent = user.email;
-  $('#user-menu-label').textContent = user.email;
+  setUserIdentity(user);
   closeUserMenu();
   // The Admin link only appears for admins — everyone else never sees it.
   $('#admin-link').classList.toggle('hidden', !user.is_admin);
+  // Prompt (never force) users without a username to pick one.
+  const nudge = $('#username-nudge');
+  if (nudge) nudge.classList.toggle('hidden', !!user.username);
+  loadFollowing();
 }
+
+// Identity shown in the top bar: @username when set, otherwise the
+// email. The menu still shows the user's own email (it is their own
+// account), plus the username picker.
+function setUserIdentity(user) {
+  const label = user.username ? '@' + user.username : user.email;
+  $('#user-email').textContent = label;
+  $('#user-menu-label').textContent = label;
+  const input = $('#username-input');
+  if (input) input.value = user.username || '';
+}
+
+// Save a username from the account menu or the nudge banner. The
+// server validates it (3–20 chars, letters/digits/underscore,
+// unique) and returns the updated user.
+async function saveUsername(value, statusEl) {
+  const username = (value || '').trim();
+  try {
+    const user = await api('/api/auth/profile', 'PATCH', { username: username || null });
+    currentUser = user;
+    setUserIdentity(user);
+    const nudge = $('#username-nudge');
+    if (nudge) nudge.classList.toggle('hidden', !!user.username);
+    if (statusEl) statusEl.textContent = username ? 'Username saved — you’re @' + user.username + '.' : 'Username removed.';
+    loadFollowing();
+  } catch (err) {
+    if (statusEl) statusEl.textContent = err.message;
+  }
+}
+$('#save-username-btn').onclick = () => saveUsername($('#username-input').value, $('#username-status'));
+$('#username-nudge-save').onclick = () => saveUsername($('#username-nudge-input').value, $('#username-nudge-status'));
 
 // ---- Top-bar account hideaway menu --------------------------------------
 // The top bar shows only a small account button (signed-in email). The
@@ -845,6 +879,44 @@ async function loadSelected() {
   renderSimilarCars();
 }
 
+// ---- Following (signed-in user) -----------------------------------------
+// Builds the user follows, from GET /api/following — only cars that
+// are still shared appear (unsharing removes a build from this list).
+// The list shows @username only, never the owner's email, and each
+// entry links to the read-only shared build with an Unfollow button.
+async function loadFollowing() {
+  const box = $('#following-list');
+  if (!box) return;
+  try {
+    const list = await api('/api/following');
+    if (!list.length) {
+      box.innerHTML = '<p class="muted">You’re not following any builds yet — open a shared build from its link and tap Follow.</p>';
+      return;
+    }
+    box.innerHTML = list.map((f) => {
+      const title = [f.year, f.make, f.model, f.trim].filter(Boolean).join(' ');
+      const owner = f.owner_username ? '@' + f.owner_username : 'a Car Mods user';
+      const latest = f.latest_activity ? new Date(f.latest_activity).toLocaleDateString('en-GB') : null;
+      return `<div class="part">
+        <div class="row between"><h4>${esc(title)}</h4><span>${f.fitted_count} fitted · ${f.parts_count} parts</span></div>
+        <div class="meta">Built by ${esc(owner)}${f.engine_type ? ' · ' + esc(fullEngineType(f.engine_type, f.induction)) : ''}${f.power_ps ? ' · ' + esc(powerLabel(f.power_ps)) : ''}${latest ? ' · last updated ' + esc(latest) : ''}</div>
+        <div class="row">
+          <a class="btn small primary" href="${esc(f.share_path)}" target="_blank" rel="noopener">Open build</a>
+          <button class="btn small danger" data-unfollow="${f.id}">Unfollow</button>
+        </div>
+      </div>`;
+    }).join('');
+    box.querySelectorAll('[data-unfollow]').forEach((b) => {
+      b.onclick = async () => {
+        try { await api('/api/follows/' + b.dataset.unfollow, 'DELETE'); loadFollowing(); }
+        catch (e) { alert(e.message); }
+      };
+    });
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Following could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
 // ---- Similar cars for sale ------------------------------------------------
 // eBay, Facebook Marketplace and AutoTrader have no open listings API,
 // so this section shows labelled search links built from this car's
@@ -873,12 +945,28 @@ async function renderSimilarCars() {
 }
 
 // ---- Sharing (owner) ------------------------------------------------------
+async function renderShareFollowers(car) {
+  const box = $('#share-followers');
+  if (!box) return;
+  box.textContent = '';
+  if (!car.shared || !car.share_token) return;
+  try {
+    const data = await api('/api/cars/' + car.id + '/followers');
+    const names = (data.followers || []).filter(Boolean).map((u) => '@' + u);
+    box.textContent = data.follower_count
+      ? `👥 Followed by ${data.follower_count}${names.length ? ' — ' + names.join(', ') : ''}`
+      : '👥 No followers yet — share the link and people can follow this build.';
+  } catch (e) {
+    box.textContent = '';
+  }
+}
 function renderSharePanel(car) {
   $('#share-panel').classList.add('hidden');
   const on = !!car.shared && !!car.share_token;
   $('#share-on').classList.toggle('hidden', !on);
   $('#share-off').classList.toggle('hidden', on);
   if (on) $('#share-link').value = location.origin + '/share/' + car.share_token;
+  renderShareFollowers(car);
 }
 $('#share-car').onclick = () => $('#share-panel').classList.toggle('hidden');
 $('#start-sharing').onclick = async () => {
@@ -1426,7 +1514,7 @@ async function loadAdmin() {
     const visitors = stats.visitors || [];
     $('#admin-visitors').innerHTML = visitors.length
       ? `<table class="admin-table"><tr><th>Visitor</th><th>Visits</th><th>Last visit</th></tr>` +
-        visitors.map((v) => `<tr><td>${esc(v.visitor_email || '—')}</td><td>${v.visits}</td><td>${esc(new Date(v.last_visit).toLocaleString())}</td></tr>`).join('') +
+        visitors.map((v) => `<tr><td>${esc(v.visitor_username ? '@' + v.visitor_username : (v.visitor_email || '—'))}</td><td>${v.visits}</td><td>${esc(new Date(v.last_visit).toLocaleString())}</td></tr>`).join('') +
         '</table>'
       : '<p class="muted">No signed-in visits recorded yet.</p>';
   } catch (e) {
@@ -1445,7 +1533,7 @@ async function loadAdmin() {
         <div class="part">
           <div class="row between"><h4>${esc(f.type)}</h4><span>${esc(new Date(f.created_at).toLocaleString())}</span></div>
           <div class="meta">${esc(f.message)}</div>
-          <div class="meta">${esc(f.user_email)}${f.contact ? ' · Contact: ' + esc(f.contact) : ''}</div>
+          <div class="meta">${esc(f.user_username ? '@' + f.user_username : f.user_email)}${f.contact ? ' · Contact: ' + esc(f.contact) : ''}</div>
         </div>`).join('')
       : '<p class="muted">No feedback yet — feedback sent from the app will appear here.</p>';
   } catch (e) {
@@ -1460,6 +1548,10 @@ async function loadShare(token) {
   $('#user-bar').classList.add('hidden');
   const view = $('#share-view');
   view.classList.remove('hidden');
+  // Is the visitor signed in? Only a signed-in visitor can follow —
+  // a signed-out visitor sees a "Log in to follow" prompt instead.
+  let me = null;
+  try { me = await api('/api/auth/me'); } catch (e) { me = null; }
   try {
     const data = await api('/api/share/' + encodeURIComponent(token));
     const car = data.car;
@@ -1468,9 +1560,16 @@ async function loadShare(token) {
       .reduce((s, p) => s + (p.price_pence || 0), 0);
     const fitted = sParts.filter((p) => p.status === 'fitted').length;
     const title = [car.year, car.make, car.model, car.trim].filter(Boolean).join(' ');
+    const ownerLine = data.owner_username ? `Built by @${esc(data.owner_username)}` : 'Built by a Car Mods user';
+    const followerLine = `👥 ${data.follower_count} follower${data.follower_count === 1 ? '' : 's'}`;
+    const followHtml = me
+      ? `<button id="share-follow-btn" class="btn ${data.following ? '' : 'primary'}" type="button">${data.following ? '✓ Following — tap to unfollow' : 'Follow this build'}</button>`
+      : `<a class="btn primary" href="/">Log in to follow this build</a>`;
     $('#share-content').innerHTML = `
       <section class="card spec">
         <h2>${esc(title)}</h2>
+        <p class="muted">${ownerLine} · ${followerLine}</p>
+        <div class="row" id="share-follow-row">${followHtml}</div>
         <p class="muted">${[fullEngineType(car.engine_type, car.induction), powerLabel(car.power_ps), car.colour].filter(Boolean).map(esc).join(' · ')}</p>
         ${car.notes ? `<p class="muted">${esc(car.notes)}</p>` : ''}
         <div class="totals">
@@ -1502,6 +1601,22 @@ async function loadShare(token) {
           </div>`;
         }).join('') : '<p class="muted">No mod plans for this car yet.</p>'}
       </section>`;
+    // Follow / unfollow this build (signed-in visitors only). The
+    // button updates in place; the count comes from the server.
+    const followBtn = $('#share-follow-btn');
+    if (followBtn) {
+      followBtn.onclick = async () => {
+        try {
+          const result = data.following
+            ? await api('/api/follows/' + car.id, 'DELETE')
+            : await api('/api/follows/' + car.id, 'POST');
+          data.following = result.following;
+          data.follower_count = result.follower_count;
+          followBtn.textContent = result.following ? '✓ Following — tap to unfollow' : 'Follow this build';
+          followBtn.classList.toggle('primary', !result.following);
+        } catch (e) { alert(e.message); }
+      };
+    }
   } catch (e) {
     $('#share-content').innerHTML = `<section class="card"><h3>Share link not available</h3><p class="muted">${esc(e.message)}</p><p><a href="/">Go to Car Mods</a></p></section>`;
   }
@@ -1693,8 +1808,7 @@ $('#finder-by-part').onclick = () => {
       const user = await api('/api/auth/me');
       currentUser = user;
       $('#user-bar').classList.remove('hidden');
-      $('#user-email').textContent = user.email;
-      $('#user-menu-label').textContent = user.email;
+      setUserIdentity(user);
       closeUserMenu();
       $('#admin-link').classList.toggle('hidden', !user.is_admin);
       loadAdmin();

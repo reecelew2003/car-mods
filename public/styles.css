@@ -267,6 +267,18 @@ input:focus, select:focus, textarea:focus {
   #user-menu-btn { max-width:180px; }
   #user-menu-label { max-width:110px; }
 }
+/* Username picker in the account menu + the pick-a-username nudge */
+.profile-box { padding:2px 4px 8px; border-bottom:1px solid var(--border); }
+.profile-box label { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
+.profile-box .row { flex-wrap:nowrap; }
+.profile-box input { flex:1; min-width:0; }
+.profile-box .btn { flex:none; }
+.profile-box p, #username-status { margin:6px 0 0; font-size:12px; }
+.username-nudge { border-color:rgba(139,92,246,.5); }
+.username-nudge input { flex:1; min-width:0; }
+.username-nudge .btn { flex:none; }
+#share-follow-row { margin:10px 0; }
+
 #share-panel {
   margin:12px 0; padding:12px; border:1px solid rgba(139,92,246,.5); border-radius:12px;
   background:linear-gradient(135deg,rgba(139,92,246,.16),rgba(236,72,153,.1));

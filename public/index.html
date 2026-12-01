@@ -23,6 +23,14 @@
         </button>
         <div id="user-menu" class="user-menu hidden" role="menu">
           <span id="user-email" class="user-menu-email"></span>
+          <div class="profile-box">
+            <label for="username-input">Username</label>
+            <div class="row">
+              <input id="username-input" placeholder="e.g. fiesta_st" maxlength="20" autocomplete="off">
+              <button id="save-username-btn" class="btn primary" type="button">Save</button>
+            </div>
+            <p id="username-status" class="muted">3–20 characters, letters, numbers and underscores. Shown publicly as @username on shared builds — your email is never shown to other users.</p>
+          </div>
           <a id="admin-link" class="btn hidden" href="/admin" role="menuitem">Admin</a>
           <button id="logout-btn" class="btn danger" type="button" role="menuitem">Log out</button>
         </div>
@@ -89,6 +97,22 @@
 
   <!-- Owner app (shown when signed in) -->
   <div id="app-view" class="hidden">
+  <div id="username-nudge" class="card username-nudge hidden">
+    <p><strong>Pick a username</strong> — it’s how other people will see you on shared builds (as @username). Your email is never shown to them.</p>
+    <div class="row">
+      <input id="username-nudge-input" placeholder="e.g. fiesta_st" maxlength="20" autocomplete="off">
+      <button id="username-nudge-save" class="btn primary" type="button">Save username</button>
+    </div>
+    <p id="username-nudge-status" class="muted">3–20 characters, letters, numbers and underscores only.</p>
+  </div>
+  <!-- Following -->
+  <section class="card" id="following-section">
+    <div class="row between">
+      <h2>Following</h2>
+    </div>
+    <p class="muted">Builds you follow — open a shared build from its link and tap Follow to add it here. If the owner stops sharing it, it disappears from this list.</p>
+    <div id="following-list"><p class="muted">Loading…</p></div>
+  </section>
   <!-- Garage -->
   <section class="card">
     <div class="row between">
@@ -140,6 +164,7 @@
       </div>
       <div id="share-panel" class="hidden">
         <p class="muted">Share this car as read-only: anyone with the link can view this car, its parts and plans, without signing in. They can’t edit anything or see your other cars. Maintenance records are never shared — they stay private even when sharing is on.</p>
+        <div id="share-followers" class="muted"></div>
         <div id="share-on" class="hidden">
           <input id="share-link" readonly>
           <div class="row">
