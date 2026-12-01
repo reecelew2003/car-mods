@@ -13,10 +13,10 @@
 // in. Turning sharing off (or regenerating the token) revokes the old
 // link. There is no public list of other users' cars.
 //
-// No personal data is seeded. A new user gets ONE clearly labelled
-// generic example car (2019 Volkswagen Golf GTI) in their own garage —
-// never shown to any other user. No data, parts, prices or orders from
-// any private app are included anywhere in this code.
+// No personal data is seeded. A new account starts with an empty
+// garage — no cars, parts or plans — and adds their own car. No data,
+// parts, prices or orders from any private app are included anywhere
+// in this code.
 //
 // Wheelbase finder: GET /api/finder/wheelbase fetches real Wheelbase
 // Alloys listings live from Wheelbase's own search API and returns
@@ -213,36 +213,6 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_parts_car_id ON parts(car_id);
     CREATE INDEX IF NOT EXISTS idx_plans_car_id ON plans(car_id);
   `);
-}
-
-// Seed ONE generic example car for a brand-new user, in their own garage.
-async function seedExampleForUser(userId) {
-  const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM cars WHERE user_id = $1', [userId]);
-  if (rows[0].n > 0) return;
-  const car = await pool.query(
-    `INSERT INTO cars (user_id, make, model, year, trim, colour, notes)
-     VALUES ($1, 'Volkswagen', 'Golf GTI', 2019, 'Mk7.5 GTI', 'Night Blue',
-             'Example car — delete this and add your own car.')
-     RETURNING id`,
-    [userId]
-  );
-  const carId = car.rows[0].id;
-  const plan = await pool.query(
-    `INSERT INTO plans (car_id, title, category, priority, est_cost_pence, status, notes)
-     VALUES ($1, 'Example: Stage 1 remap', 'Engine', 'Medium', 39900, 'Idea',
-             'Example plan — delete or edit it.')
-     RETURNING id`,
-    [carId]
-  );
-  const planId = plan.rows[0].id;
-  await pool.query(
-    `INSERT INTO parts (car_id, name, category, price_pence, status, date_fitted, notes, plan_id) VALUES
-       ($1, 'Example: uprated brake pads', 'Brakes', 8900, 'fitted', CURRENT_DATE, 'Example part — delete or edit it.', NULL),
-       ($1, 'Example: cat-back exhaust', 'Exhaust', 74900, 'wanted', NULL, 'Example part — delete or edit it.', NULL),
-       ($1, 'Example: lowering springs', 'Suspension', 24900, 'ordered', NULL, 'Example part — delete or edit it.', $2)`,
-    [carId, planId]
-  );
-  console.log(`Seeded example car (2019 Volkswagen Golf GTI) for user ${userId}.`);
 }
 
 // ---- Helpers ------------------------------------------------------------
@@ -988,7 +958,6 @@ app.post('/api/auth/signup', dbRequired, asyncHandler(async (req, res) => {
     [cleanEmail, hash, makeAdmin]
   );
   const user = rows[0];
-  await seedExampleForUser(user.id);
   await createSession(res, req, user.id);
   res.status(201).json({ id: user.id, email: user.email, is_admin: isAdminUser(user) });
 }));

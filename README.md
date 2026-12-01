@@ -20,11 +20,10 @@ Car Mods app, rebuilt as standalone deployable code.
   your other cars. **Stop sharing** (or **New link**) turns the old link
   off immediately. Order and tracking refs are withheld from shared
   views. There is no public list or browse of other users' cars.
-- **No personal data is seeded.** A new account gets one clearly
-  labelled generic example car — a 2019 Volkswagen Golf GTI — with
-  three example parts and one example plan, in *their own* garage.
-  Delete it in the UI and add your own. No data, parts, prices or
-  orders from any private app are included anywhere in this code.
+- **No personal data is seeded.** A new account starts with an empty
+  garage — no cars, parts or plans — and adds their own car. No data,
+  parts, prices or orders from any private app are included anywhere
+  in this code.
 - **Parts finder links out, it does not invent listings.** It builds an
   eBay UK search and a Google Shopping search from what the visitor
   types. Prices come from the seller's own page; nothing here is a
@@ -315,8 +314,8 @@ npm install
 #   createdb car_mods
 #   cp .env.example .env   # then set DATABASE_URL and SESSION_SECRET
 npm start
-# Open http://localhost:3000 — sign up, and a fresh example Golf GTI
-# appears in your own garage.
+# Open http://localhost:3000 — sign up, and your garage starts empty:
+# add your first car.
 ```
 
 Without `DATABASE_URL` the server still starts and serves the frontend, but
@@ -377,10 +376,9 @@ You need a Railway account and a GitHub account.
    **Settings → Networking → Generate Domain** (or add your own domain).
    Open that URL — you should see the log-in page. **Sign up first
    yourself: the first account created is the admin** (it gets the
-   Admin panel — see "Admin panel" above). Your own garage appears
-   with the example Golf GTI. Delete it and add your own cars. Each
-   account sees only its own garage; share a car with its link only
-   when you want someone to see that one build.
+   Admin panel — see "Admin panel" above). Your garage starts empty —
+   add your own cars. Each account sees only its own garage; share a
+   car with its link only when you want someone to see that one build.
 
 ## Costs (as of Dec 2026 — check Railway's pricing page)
 
