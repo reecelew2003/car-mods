@@ -25,7 +25,10 @@
 //
 // Visitor tracking + admin panel: every page load is logged server-side
 // in a `visits` table (timestamp, page path, and a sha256 hash of the
-// visitor's IP + user-agent — raw IPs are never stored). The first user
+// visitor's IP + user-agent — raw IPs are never stored). When the
+// visitor is signed in, the visit also stores their user_id so the
+// admin's recent-visits list can show their email; signed-out visits
+// show as Guest. The first user
 // to sign up is the admin; the ADMIN_EMAIL env var can also name an
 // admin. Only the admin can open /admin and /api/admin/stats.
 // Feedback: signed-in users can send feedback (type + message, optional
@@ -55,15 +58,21 @@ const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 
 app.use(express.json({ limit: '256kb' }));
 
+// Session loading runs before visit logging, so a signed-in visitor's
+// page load can be linked to their account (see recordVisit below).
+app.use(loadSession);
+
 // ---- Visit tracking (no third-party analytics) --------------------------
 // Every real page load is logged in the `visits` table: when it happened,
 // which page path was loaded, and a visitor identifier that is the sha256
 // hash of the visitor's IP + user-agent, peppered with SESSION_SECRET.
 // Raw IPs are never stored, and the hash cannot be reversed to an IP
 // without the secret. One row = one page load; unique visitors are
-// counted by distinct hashes. API calls, static assets (CSS/JS) and
-// non-HTML requests are not counted. Logging is fire-and-forget — a
-// failed insert must never break the page load.
+// counted by distinct hashes. When the visitor is signed in, the visit
+// also stores their user_id (never a raw IP) so the admin can see which
+// account visited; signed-out visits have user_id NULL and show as Guest.
+// API calls, static assets (CSS/JS) and non-HTML requests are not counted.
+// Logging is fire-and-forget — a failed insert must never break the page load.
 function isPageLoad(req) {
   if (req.method !== 'GET') return false;
   if (req.path.startsWith('/api/')) return false;
@@ -78,8 +87,8 @@ async function recordVisit(req) {
   const ua = req.headers['user-agent'] || '';
   const visitorHash = sha256(SESSION_SECRET + '|' + ip + '|' + ua);
   await pool.query(
-    'INSERT INTO visits (visitor_hash, path) VALUES ($1, $2)',
-    [visitorHash, req.path]
+    'INSERT INTO visits (visitor_hash, path, user_id) VALUES ($1, $2, $3)',
+    [visitorHash, req.path, req.user ? req.user.id : null]
   );
 }
 
@@ -123,6 +132,7 @@ async function initDb() {
       id SERIAL PRIMARY KEY,
       visitor_hash TEXT NOT NULL,
       path TEXT NOT NULL,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       visited_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_visits_visited_at ON visits(visited_at);
@@ -194,6 +204,8 @@ async function initDb() {
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS share_token TEXT UNIQUE;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE visits ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    CREATE INDEX IF NOT EXISTS idx_visits_user_id ON visits(user_id);
     CREATE INDEX IF NOT EXISTS idx_cars_user_id ON cars(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
     CREATE INDEX IF NOT EXISTS idx_parts_car_id ON parts(car_id);
@@ -322,8 +334,6 @@ function requireAdmin(req, res, next) {
   if (!isAdminUser(req.user)) return res.status(403).json({ error: 'Admin access only.' });
   next();
 }
-
-app.use(loadSession);
 
 // Ownership helpers — every check is scoped by the signed-in user's id.
 async function ownCar(userId, carId) {
@@ -1036,8 +1046,10 @@ app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
 // visits from the same visitor count once). "This month" means the
 // current calendar month in the database server's timezone (UTC on
 // Railway). Monthly breakdown covers the last 12 months, newest first.
-// Recent visits list page paths and times only — no visitor hashes
-// and no IPs are ever returned.
+// Recent visits list page paths, times and — when the visitor was
+// signed in — their account email (from the stored user_id). Signed-out
+// visits have no email and show as Guest. No visitor hashes and no IPs
+// are ever returned.
 app.get('/api/admin/stats', dbRequired, requireAdmin, asyncHandler(async (req, res) => {
   const [total, thisMonth, monthly, recent] = await Promise.all([
     pool.query(`SELECT COUNT(*)::int AS visits, COUNT(DISTINCT visitor_hash)::int AS uniques FROM visits`),
@@ -1050,7 +1062,9 @@ app.get('/api/admin/stats', dbRequired, requireAdmin, asyncHandler(async (req, r
                 GROUP BY date_trunc('month', visited_at)
                 ORDER BY date_trunc('month', visited_at) DESC
                 LIMIT 12`),
-    pool.query(`SELECT path, visited_at FROM visits ORDER BY visited_at DESC, id DESC LIMIT 50`),
+    pool.query(`SELECT v.path, v.visited_at, u.email AS visitor_email
+                FROM visits v LEFT JOIN users u ON u.id = v.user_id
+                ORDER BY v.visited_at DESC, v.id DESC LIMIT 50`),
   ]);
   res.json({
     total_visits: total.rows[0].visits,

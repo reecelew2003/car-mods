@@ -645,6 +645,18 @@ function renderFinderChips() {
 // ---- Admin panel --------------------------------------------------------
 // Only reachable at /admin. The API enforces admin access; a non-admin
 // who opens the URL directly sees the 403 message here instead of stats.
+// The panel has two tabs: Visitors (stats) and Feedback (submitted
+// feedback). They use their own admin-tab/admin-tabpane classes so the
+// garage's tab wiring (which targets .tab/.tabpane) never touches them.
+function showAdminTab(name) {
+  document.querySelectorAll('.admin-tab').forEach((x) => x.classList.toggle('active', x.dataset.adminTab === name));
+  document.querySelectorAll('.admin-tabpane').forEach((p) => p.classList.add('hidden'));
+  const pane = $('#admin-tab-' + name);
+  if (pane) pane.classList.remove('hidden');
+}
+document.querySelectorAll('.admin-tab').forEach((t) => {
+  t.addEventListener('click', () => showAdminTab(t.dataset.adminTab));
+});
 async function loadAdmin() {
   $('#auth-view').classList.add('hidden');
   $('#app-view').classList.add('hidden');
@@ -664,12 +676,13 @@ async function loadAdmin() {
         '</table>'
       : '<p class="muted">No visits recorded yet.</p>';
     $('#admin-recent').innerHTML = stats.recent_visits.length
-      ? `<table class="admin-table"><tr><th>Page</th><th>When</th></tr>` +
-        stats.recent_visits.map((v) => `<tr><td>${esc(v.path)}</td><td>${esc(new Date(v.visited_at).toLocaleString())}</td></tr>`).join('') +
+      ? `<table class="admin-table"><tr><th>Page</th><th>Visitor</th><th>When</th></tr>` +
+        stats.recent_visits.map((v) => `<tr><td>${esc(v.path)}</td><td>${esc(v.visitor_email || 'Guest — not signed in')}</td><td>${esc(new Date(v.visited_at).toLocaleString())}</td></tr>`).join('') +
         '</table>'
       : '<p class="muted">No visits recorded yet.</p>';
   } catch (e) {
-    $('#admin-stats').classList.add('hidden');
+    // Stats failed — show the error but keep the tabs (including the
+    // Feedback tab) visible, so feedback is still reachable.
     const el = $('#admin-error');
     el.textContent = e.message;
     el.classList.remove('hidden');

@@ -175,8 +175,20 @@ input:focus, select:focus, textarea:focus {
 .admin-table td:nth-child(2), .admin-table td:nth-child(3),
 .admin-table th:nth-child(2), .admin-table th:nth-child(3) { text-align:right; }
 .admin-table tr:last-child td { border-bottom:none; }
+#admin-recent .admin-table th:nth-child(2), #admin-recent .admin-table td:nth-child(2) { text-align:left; }
 #admin-view h3 { margin:20px 0 4px; }
 #admin-view .totals { margin-top:12px; }
+/* Admin tabs (Visitors / Feedback) — same look as the garage tabs, but
+   separate classes so the garage tab wiring never touches them. */
+.admin-tab {
+  flex:1; background:var(--card); color:var(--text); border:1px solid var(--border);
+  border-radius:12px; padding:10px; cursor:pointer; font-size:15px;
+}
+.admin-tab:hover { border-color:var(--violet); }
+.admin-tab.active {
+  background:var(--grad); color:#fff; font-weight:700; border-color:transparent;
+  box-shadow:0 6px 18px rgba(255,122,24,.35);
+}
 
 /* Feedback button + form (signed-in users only) */
 #feedback-btn { flex:none; }

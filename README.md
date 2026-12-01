@@ -114,7 +114,10 @@ Car Mods app, rebuilt as standalone deployable code.
   server-side in a `visits` table: when it happened, which page path
   was loaded (`/`, `/admin`, `/share/<token>`, …), and a visitor
   identifier that is the sha256 hash of the visitor's IP address +
-  user-agent, peppered with `SESSION_SECRET`. **What is NOT tracked:**
+  user-agent, peppered with `SESSION_SECRET`. When a visitor is
+  signed in, the visit also stores their user_id (never a raw IP),
+  so the admin's recent-visits list can show their email; signed-out
+  visits show as Guest. **What is NOT tracked:**
   raw IP addresses are never stored, no cookies or fingerprinting
   beyond that one hash, and no third-party analytics (no Google
   Analytics or similar) — everything stays in your own Postgres.
@@ -125,13 +128,15 @@ Car Mods app, rebuilt as standalone deployable code.
 ## Admin panel — how to use it
 
 - **Open it:** sign in, then click **Admin** in the top bar, or go
-  straight to `/admin`. It shows total visits (all time), total unique
-  visitors (all time), visits this month, unique visitors this month,
-  a monthly breakdown (visits + unique visitors per month, newest
-  first, last 12 months), the 50 most recent visits (page + time),
-  and a **Feedback** section listing the newest feedback sent from
-  the app (type, message, sender's email, optional contact, date —
-  newest first, up to 100).
+  straight to `/admin`. It has two tabs: **Visitors** — total visits
+  (all time), total unique visitors (all time), visits this month,
+  unique visitors this month, a monthly breakdown (visits + unique
+  visitors per month, newest first, last 12 months) and the 50 most
+  recent visits (page, when, and the visitor's email when they were
+  signed in — "Guest — not signed in" when they weren't) — and
+  **Feedback**, listing the newest feedback sent from the app (type,
+  message, sender's email, optional contact, date — newest first,
+  up to 100).
 - **Who is admin:** the **first user to sign up is automatically the
   admin** — so sign up first yourself before sharing the link. Anyone
   else who signs up is a normal user: they get `403 — Admin access
@@ -186,8 +191,7 @@ opening a share link never see it). It opens a small form:
 
 Submitting saves it in the `feedback` table (`POST /api/feedback`,
 signed in only). The admin sees submitted feedback in the admin
-panel, in a **Feedback** section under the visitor stats — newest
-first, up to 100 entries, each with its type, message, the sender's
+panel, on its own **Feedback** tab — newest first, up to 100 entries, each with its type, message, the sender's
 email, the optional contact, and the date
 (`GET /api/admin/feedback`, admin only — everyone else gets 403).
 No IP address is stored with feedback.

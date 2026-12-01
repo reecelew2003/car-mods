@@ -56,25 +56,33 @@
   <!-- Admin panel (shown at /admin, admin users only) -->
   <section id="admin-view" class="card hidden">
     <div class="row between">
-      <h2>📊 Admin — visitor stats</h2>
+      <h2>📊 Admin</h2>
       <a class="btn" href="/">Back to garage</a>
     </div>
     <p class="muted">Every page load on this app is counted. A "unique visitor" is one visitor identifier (a hash of IP + browser — raw IPs are never stored). No third-party analytics are used. Months are calendar months in the server's timezone (UTC on Railway).</p>
     <p id="admin-error" class="error hidden"></p>
     <div id="admin-stats">
-      <div class="totals">
-        <div class="total"><span class="total-num" id="stat-total-visits">—</span><span class="total-label">Total visits (all time)</span></div>
-        <div class="total"><span class="total-num" id="stat-total-uniques">—</span><span class="total-label">Total unique visitors</span></div>
-        <div class="total"><span class="total-num" id="stat-month-visits">—</span><span class="total-label">Visits this month</span></div>
-        <div class="total"><span class="total-num" id="stat-month-uniques">—</span><span class="total-label">Unique visitors this month</span></div>
+      <nav class="tabs admin-tabs">
+        <button data-admin-tab="visitors" class="admin-tab active" type="button">Visitors</button>
+        <button data-admin-tab="feedback" class="admin-tab" type="button">Feedback</button>
+      </nav>
+      <div id="admin-tab-visitors" class="admin-tabpane">
+        <div class="totals">
+          <div class="total"><span class="total-num" id="stat-total-visits">—</span><span class="total-label">Total visits (all time)</span></div>
+          <div class="total"><span class="total-num" id="stat-total-uniques">—</span><span class="total-label">Total unique visitors</span></div>
+          <div class="total"><span class="total-num" id="stat-month-visits">—</span><span class="total-label">Visits this month</span></div>
+          <div class="total"><span class="total-num" id="stat-month-uniques">—</span><span class="total-label">Unique visitors this month</span></div>
+        </div>
+        <h3>Monthly breakdown</h3>
+        <div id="admin-monthly"><p class="muted">Loading…</p></div>
+        <h3>Recent visits</h3>
+        <div id="admin-recent"><p class="muted">Loading…</p></div>
       </div>
-      <h3>Monthly breakdown</h3>
-      <div id="admin-monthly"><p class="muted">Loading…</p></div>
-      <h3>Recent visits</h3>
-      <div id="admin-recent"><p class="muted">Loading…</p></div>
-      <h3>Feedback</h3>
-      <p class="muted">Feedback sent from the app by signed-in users — newest first. Only admins can see this.</p>
-      <div id="admin-feedback"><p class="muted">Loading…</p></div>
+      <div id="admin-tab-feedback" class="admin-tabpane hidden">
+        <h3>Feedback</h3>
+        <p class="muted">Feedback sent from the app by signed-in users — newest first. Only admins can see this.</p>
+        <div id="admin-feedback"><p class="muted">Loading…</p></div>
+      </div>
     </div>
   </section>
 
