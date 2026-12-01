@@ -272,12 +272,32 @@ function renderPlans() {
 }
 
 // ---- Parts finder: links out, never invents listings ---------------------
+// Wheelbase Alloys (wheelbasealloys.com) is a UK alloy wheel retailer.
+// Its site search is https://www.wheelbasealloys.com/search?q=<query>
+// (verified 1 Dec 2026: that URL returns Wheelbase's search page, with the
+// query in its canonical link) and its vehicle fitment guide is at
+// https://www.wheelbasealloys.com/alloy-wheels/fitment-guide
+// (verified: "Find your alloy wheels and tyres by vehicle make and model").
+// Wheelbase links are shown ONLY for wheel searches — never invent
+// Wheelbase listings, prices, stock, or specific wheel models.
+const WHEELBASE_SEARCH_URL = 'https://www.wheelbasealloys.com/search?q=';
+const WHEELBASE_FITMENT_URL = 'https://www.wheelbasealloys.com/alloy-wheels/fitment-guide';
+function isWheelQuery(query) {
+  return /\b(wheel|wheels|alloy|alloys|rim|rims)\b/i.test(query || '');
+}
 function finderLinks(query) {
   const q = encodeURIComponent(query);
-  return [
+  const links = [
     { label: 'eBay UK', url: `https://www.ebay.co.uk/sch/i.html?_nkw=${q}`, note: 'Search eBay UK for "' + query + '"' },
     { label: 'Google Shopping', url: `https://www.google.com/search?tbm=shop&q=${q}`, note: 'Search Google Shopping for "' + query + '"' },
   ];
+  if (isWheelQuery(query)) {
+    links.push(
+      { label: 'Wheelbase Alloys', url: WHEELBASE_SEARCH_URL + q, note: 'Search Wheelbase Alloys for "' + query + '"' },
+      { label: 'Wheelbase — fitment guide', url: WHEELBASE_FITMENT_URL, note: 'Find wheels by vehicle on Wheelbase — pick make, model and size' },
+    );
+  }
+  return links;
 }
 function showFinderResults(title, queries) {
   $('#finder-results').innerHTML = `<h4>${esc(title)}</h4>` + queries.map((query) => `

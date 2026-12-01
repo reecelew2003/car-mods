@@ -29,6 +29,19 @@ Car Mods app, rebuilt as standalone deployable code.
   eBay UK search and a Google Shopping search from what the visitor
   types. Prices come from the seller's own page; nothing here is a
   quoted price.
+- **Wheelbase Alloys for wheels.** When a finder search is about
+  wheels (the "wheels" category chip, or a part name containing
+  wheel / wheels / alloy / alloys / rim / rims), it also shows
+  Wheelbase Alloys (wheelbasealloys.com) links: a Wheelbase site
+  search for that query
+  (`https://www.wheelbasealloys.com/search?q=<query>`, verified
+  1 Dec 2026 — it returns Wheelbase's search page) and Wheelbase's
+  fitment guide
+  (`https://www.wheelbasealloys.com/alloy-wheels/fitment-guide` —
+  find wheels by vehicle make, model and size). These are links
+  only — no Wheelbase listings, prices, stock, or specific wheel
+  models are shown or invented. Non-wheel searches (e.g. coilovers)
+  do not show Wheelbase links.
 - **Admin panel — visitor tracking.** Every page load is counted
   server-side in a `visits` table: when it happened, which page path
   was loaded (`/`, `/admin`, `/share/<token>`, …), and a visitor
@@ -80,6 +93,8 @@ Car Mods app, rebuilt as standalone deployable code.
 - **Parts finder:** search by part name (optionally for a specific car) and
   browse by car with category chips (coilovers, exhaust, brakes, wheels,
   induction kit, intercooler, remap, lowering springs, body kit).
+  Wheel searches also link to Wheelbase Alloys (site search + fitment
+  guide) — see "Parts finder" under Sign-in and privacy above.
 
 ## Tech stack
 
@@ -197,7 +212,8 @@ You need a Railway account and a GitHub account.
   has a share link can view that car. If a link leaks, turn sharing off
   or regenerate it.
 - **Parts finder is links, not live listings.** There is no listings server
-  or price feed; it links out to eBay UK / Google Shopping searches.
+  or price feed; it links out to eBay UK / Google Shopping searches,
+  plus Wheelbase Alloys links for wheel searches only.
 - **No backups configured.** Railway Postgres can be backed up from the
   dashboard; set that up if the data matters to you.
 - **Single database, single region.** Fine for a small app; not
