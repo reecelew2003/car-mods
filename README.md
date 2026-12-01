@@ -48,6 +48,19 @@ Car Mods app, rebuilt as standalone deployable code.
   own car is not allowed (it is already in your garage). The owner
   can see who follows their car — a follower count and @usernames in
   the Share panel — while other users see only the count.
+- **User lookup.** Signed-in users can look up another user in the
+  **Find a user** section (above the garage): type a username, with
+  or without the @, at least 2 characters. Search returns at most 10
+  matches (username only, plus how many builds they have shared) and
+  is rate-limited, so it cannot be used to list all users or harvest
+  emails. Tapping a result shows that user's public profile —
+  @username and a list of the builds they currently share, with
+  parts fitted, follower count and a link to open each read-only
+  build, plus a Follow / Unfollow button on each one. If they have
+  shared nothing, the profile says so plainly; if no user matches,
+  it says "No user found". Private / unshared cars, emails, user
+  IDs, maintenance, costs and order details are never shown. Signed-out
+  visitors cannot use lookup at all.
 - **No personal data is seeded.** A new account starts with an empty
   garage — no cars, parts or plans — and adds their own car. No data,
   parts, prices or orders from any private app are included anywhere
@@ -356,6 +369,7 @@ vehicle, and it never scrapes a reg-check website.
 ## Features
 
 - **Usernames and following:** pick a public @username in the account menu (3–20 characters, letters/numbers/underscores, unique, **permanent once set — it can never be changed or removed**); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
+- **User lookup:** find a user by @username in the **Find a user** section, view their public profile (shared builds only), and follow a build from there — see "User lookup" above.
 - **Banner:** the top of the site is a hero banner (`public/banner.webp` — a wide dark garage shot of a modified hatchback with an orange/pink glow, matching the site's theme, no text in the image) with the "Car Mods" title and tagline overlaid on it, readable via a dark gradient. It crops sensibly on mobile rather than stretching.
 - **Feedback button:** signed-in users can send feedback (Bug / Idea /
   Other, message, optional contact) from the top bar; the admin reads
@@ -438,6 +452,8 @@ vehicle, and it never scrapes a reg-check website.
 - API: `POST /api/auth/signup`, `POST /api/auth/login`,
   `POST /api/auth/logout`, `GET /api/auth/me`,
   `PATCH /api/auth/profile` (signed in only — set username once; permanent, cannot be changed or removed afterwards),
+  `GET /api/users/search?q=<username>` (signed in only — find users by username, max 10 results),
+  `GET /api/users/:username` (signed in only — that user's public profile: @username and shared builds only),
   `GET /api/following` (signed in only — builds you follow),
   `GET/POST/DELETE /api/follows/:carId` (signed in only — follow status,
   follow, unfollow a shared build),

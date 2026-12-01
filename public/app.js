@@ -956,6 +956,98 @@ async function loadFollowing() {
   }
 }
 
+// ---- User lookup (signed-in user) ---------------------------------------
+// Search by @username (with or without the @, at least 2 characters)
+// and view that user's public profile: @username plus their currently
+// shared builds only. Private cars, emails and maintenance are never
+// returned by the server, so they cannot be shown here either.
+// Follow / unfollow on a profile uses the same endpoints as the
+// share-link Follow button, and refreshes the Following list.
+async function searchUsers() {
+  const input = $('#user-lookup-input');
+  const status = $('#user-lookup-status');
+  const resultsBox = $('#user-lookup-results');
+  const profileBox = $('#user-profile');
+  if (!input || !resultsBox) return;
+  const q = (input.value || '').trim();
+  profileBox.innerHTML = '';
+  if (q.replace(/^@/, '').length < 2) {
+    status.textContent = 'Type at least 2 characters of a username.';
+    resultsBox.innerHTML = '';
+    return;
+  }
+  status.textContent = 'Searching…';
+  resultsBox.innerHTML = '';
+  try {
+    const results = await api('/api/users/search?q=' + encodeURIComponent(q));
+    if (!results.length) {
+      status.textContent = 'No user found.';
+      return;
+    }
+    status.textContent = '';
+    resultsBox.innerHTML = results.map((r) => `
+      <div class="part">
+        <div class="row between"><h4>@${esc(r.username)}</h4><span>${r.shared_builds} shared build${r.shared_builds === 1 ? '' : 's'}</span></div>
+        <div class="row"><button class="btn small primary" data-view-user="${esc(r.username)}" type="button">View profile</button></div>
+      </div>`).join('');
+    resultsBox.querySelectorAll('[data-view-user]').forEach((b) => {
+      b.onclick = () => loadUserProfile(b.dataset.viewUser);
+    });
+  } catch (e) {
+    status.textContent = e.message;
+  }
+}
+
+async function loadUserProfile(username) {
+  const profileBox = $('#user-profile');
+  const status = $('#user-lookup-status');
+  if (!profileBox) return;
+  profileBox.innerHTML = '<p class="muted">Loading profile…</p>';
+  try {
+    const data = await api('/api/users/' + encodeURIComponent(username));
+    if (status) status.textContent = '';
+    const builds = data.shared_builds || [];
+    profileBox.innerHTML = `
+      <h3>@${esc(data.username)}</h3>
+      ${builds.length ? builds.map((b) => {
+        const title = [b.year, b.make, b.model, b.trim].filter(Boolean).join(' ');
+        return `<div class="part">
+          <div class="row between"><h4>${esc(title)}</h4><span>${b.fitted_count} fitted · ${b.parts_count} parts</span></div>
+          <div class="meta">${[fullEngineType(b.engine_type, b.induction), powerLabel(b.power_ps), b.colour].filter(Boolean).map(esc).join(' · ')}</div>
+          <div class="meta">👥 <span data-follower-count="${b.id}">${b.follower_count}</span> follower${b.follower_count === 1 ? '' : 's'}</div>
+          <div class="row">
+            <a class="btn small primary" href="${esc(b.share_path)}" target="_blank" rel="noopener">Open build</a>
+            ${currentUser && currentUser.username === data.username
+              ? '<span class="muted">Your build — it’s already in your garage.</span>'
+              : `<button class="btn small" data-profile-follow="${b.id}" type="button">${b.following ? '✓ Following — tap to unfollow' : 'Follow this build'}</button>`}
+          </div>
+        </div>`;
+      }).join('') : `<p class="muted">@${esc(data.username)} hasn’t shared any builds yet.</p>`}`;
+    profileBox.querySelectorAll('[data-profile-follow]').forEach((btn) => {
+      btn.onclick = async () => {
+        const carId = btn.dataset.profileFollow;
+        const isFollowing = btn.textContent.includes('Following');
+        try {
+          const result = isFollowing
+            ? await api('/api/follows/' + carId, 'DELETE')
+            : await api('/api/follows/' + carId, 'POST');
+          btn.textContent = result.following ? '✓ Following — tap to unfollow' : 'Follow this build';
+          const countEl = profileBox.querySelector(`[data-follower-count="${carId}"]`);
+          if (countEl) countEl.textContent = String(result.follower_count);
+          loadFollowing();
+        } catch (e) { alert(e.message); }
+      };
+    });
+  } catch (e) {
+    profileBox.innerHTML = `<p class="muted">${esc(e.message || 'No user found.')}</p>`;
+  }
+}
+
+const userLookupBtn = $('#user-lookup-btn');
+if (userLookupBtn) userLookupBtn.onclick = searchUsers;
+const userLookupInput = $('#user-lookup-input');
+if (userLookupInput) userLookupInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchUsers(); } });
+
 // ---- Similar cars for sale ------------------------------------------------
 // eBay, Facebook Marketplace and AutoTrader have no open listings API,
 // so this section shows labelled search links built from this car's

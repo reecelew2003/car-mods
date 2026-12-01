@@ -57,7 +57,12 @@
 // (`follows` table); following never makes an unshared car visible,
 // and unsharing a car cuts followers' access until it is shared
 // again. Emails are never shown to other users on share views or in
-// Following lists — only @usernames.
+// Following lists — only @usernames. User lookup
+// (GET /api/users/search and GET /api/users/:username, signed-in
+// only) finds a user by @username and shows their public profile:
+// @username plus their currently shared builds only — never private
+// cars, emails or user_ids, and capped / rate-limited so it cannot
+// be used to enumerate users.
 const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
@@ -1336,6 +1341,77 @@ app.get('/api/cars/:id/followers', dbRequired, requireAuth, asyncHandler(async (
   // the owner's own view is the one place follower emails are never
   // needed, so they are not returned at all.
   res.json({ car_id: car.id, follower_count: rows.length, followers: rows.map((r) => r.username || null) });
+}));
+
+// ---- User lookup: find a user by @username, view their public profile --
+// Signed-in only. Lookup is by username only — never by email — and
+// returns only public info: the @username and their currently shared
+// builds (with fitted / follower counts and a share link). Private /
+// unshared cars, emails, user_ids, maintenance, costs and order
+// details are never returned. Search needs at least 2 characters, is
+// capped at 10 results, and is rate-limited (30 searches per user per
+// minute) so it cannot be used to enumerate all users or harvest
+// emails — there is no endpoint that lists users.
+const userSearchRate = new Map(); // userId -> [timestamps]
+function userSearchAllowed(userId) {
+  const now = Date.now();
+  const recent = (userSearchRate.get(userId) || []).filter((t) => now - t < 60000);
+  if (recent.length >= 30) return false;
+  recent.push(now);
+  userSearchRate.set(userId, recent);
+  return true;
+}
+function cleanLookupQuery(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  return String(v).trim().replace(/^@/, '').toLowerCase();
+}
+function escapeLike(s) {
+  return s.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+}
+
+app.get('/api/users/search', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const q = cleanLookupQuery(req.query.q);
+  if (!q || q.length < 2) return res.status(400).json({ error: 'Type at least 2 characters of a username.' });
+  if (!userSearchAllowed(req.user.id)) return res.status(429).json({ error: 'Too many searches — please wait a minute and try again.' });
+  const { rows } = await pool.query(
+    `SELECT u.username,
+            (SELECT COUNT(*)::int FROM cars c WHERE c.user_id = u.id AND c.shared = TRUE) AS shared_builds
+     FROM users u
+     WHERE u.username IS NOT NULL AND lower(u.username) LIKE $1 ESCAPE '\\'
+     ORDER BY u.username ASC
+     LIMIT 10`,
+    ['%' + escapeLike(q) + '%']);
+  // Only @username + shared-build count — no email, no user_id.
+  res.json(rows.map((r) => ({ username: r.username, shared_builds: r.shared_builds })));
+}));
+
+app.get('/api/users/:username', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const username = cleanLookupQuery(req.params.username);
+  if (!username || parseUsername(username) === undefined) return res.status(404).json({ error: 'No user found.' });
+  const { rows } = await pool.query(
+    'SELECT username FROM users WHERE lower(username) = $1', [username]);
+  if (!rows[0]) return res.status(404).json({ error: 'No user found.' });
+  const found = rows[0].username;
+  const { rows: builds } = await pool.query(
+    `SELECT c.id, c.make, c.model, c.year, c.trim, c.engine_type, c.induction, c.power_ps,
+            c.colour, c.share_token, c.created_at,
+            (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id AND p.status = 'fitted') AS fitted_count,
+            (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id) AS parts_count,
+            (SELECT COUNT(*)::int FROM follows f WHERE f.car_id = c.id) AS follower_count,
+            EXISTS (SELECT 1 FROM follows f WHERE f.car_id = c.id AND f.follower_user_id = $2) AS following
+     FROM cars c
+     WHERE c.user_id = (SELECT id FROM users WHERE lower(username) = $1) AND c.shared = TRUE
+     ORDER BY c.created_at DESC, c.id DESC`,
+    [username, req.user.id]);
+  // Only shared builds, with a share link — never private cars, and
+  // never the owner's email or user_id.
+  res.json({
+    username: found,
+    shared_builds: builds.map(({ share_token, ...b }) => ({
+      ...b,
+      share_path: share_token ? `/share/${share_token}` : null,
+    })),
+  });
 }));
 
 // ---- Admin: visitor stats (admin only) ---------------------------------
