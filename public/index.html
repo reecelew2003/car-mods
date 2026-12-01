@@ -59,7 +59,7 @@
       <h2>📊 Admin</h2>
       <a class="btn" href="/">Back to garage</a>
     </div>
-    <p class="muted">Every page load on this app is counted. A "unique visitor" is one visitor identifier (a hash of IP + browser — raw IPs are never stored). No third-party analytics are used. Months are calendar months in the server's timezone (UTC on Railway).</p>
+    <p class="muted">Only signed-in users' page loads are counted — signed-out, guest and share-link visits are not logged at all. A "unique visitor" is one signed-in account. No IP addresses are stored, and no third-party analytics are used. Months are calendar months in the server's timezone (UTC on Railway).</p>
     <p id="admin-error" class="error hidden"></p>
     <div id="admin-stats">
       <nav class="tabs admin-tabs">

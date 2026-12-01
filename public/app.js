@@ -677,7 +677,7 @@ async function loadAdmin() {
       : '<p class="muted">No visits recorded yet.</p>';
     $('#admin-recent').innerHTML = stats.recent_visits.length
       ? `<table class="admin-table"><tr><th>Page</th><th>Visitor</th><th>When</th></tr>` +
-        stats.recent_visits.map((v) => `<tr><td>${esc(v.path)}</td><td>${esc(v.visitor_email || 'Guest — not signed in')}</td><td>${esc(new Date(v.visited_at).toLocaleString())}</td></tr>`).join('') +
+        stats.recent_visits.map((v) => `<tr><td>${esc(v.path)}</td><td>${esc(v.visitor_email || '—')}</td><td>${esc(new Date(v.visited_at).toLocaleString())}</td></tr>`).join('') +
         '</table>'
       : '<p class="muted">No visits recorded yet.</p>';
   } catch (e) {

@@ -110,18 +110,17 @@ Car Mods app, rebuilt as standalone deployable code.
   `feedback` table via `POST /api/feedback`. Only the admin can see
   submitted feedback, in the admin panel (`GET /api/admin/feedback`,
   admin only). No IP address is stored with feedback.
-- **Admin panel — visitor tracking.** Every page load is counted
-  server-side in a `visits` table: when it happened, which page path
-  was loaded (`/`, `/admin`, `/share/<token>`, …), and a visitor
-  identifier that is the sha256 hash of the visitor's IP address +
-  user-agent, peppered with `SESSION_SECRET`. When a visitor is
-  signed in, the visit also stores their user_id (never a raw IP),
-  so the admin's recent-visits list can show their email; signed-out
-  visits show as Guest. **What is NOT tracked:**
-  raw IP addresses are never stored, no cookies or fingerprinting
-  beyond that one hash, and no third-party analytics (no Google
-  Analytics or similar) — everything stays in your own Postgres.
-  Repeat visits from the same visitor count once towards "unique
+- **Admin panel — visitor tracking.** Only signed-in users' page
+  loads are counted, server-side in a `visits` table: when it happened,
+  which page path was loaded (`/`, `/admin`, …), and the signed-in
+  user's account, so the admin's recent-visits list can show their
+  email. Signed-out, guest and share-link visits are **not logged at
+  all** — no visit row is created for them. **What is NOT tracked:**
+  raw IP addresses are never stored (no IP or user-agent is used for
+  tracking at all), no cookies or fingerprinting beyond the signed-in
+  account, and no third-party analytics (no Google Analytics or
+  similar) — everything stays in your own Postgres. Repeat visits
+  from the same signed-in account count once towards "unique
   visitors". API calls, CSS/JS files and in-app tab switches are not
   counted — only full page loads.
 
@@ -132,8 +131,9 @@ Car Mods app, rebuilt as standalone deployable code.
   (all time), total unique visitors (all time), visits this month,
   unique visitors this month, a monthly breakdown (visits + unique
   visitors per month, newest first, last 12 months) and the 50 most
-  recent visits (page, when, and the visitor's email when they were
-  signed in — "Guest — not signed in" when they weren't) — and
+  recent visits (page, when, and the signed-in visitor's email).
+  Only signed-in visits are counted — signed-out, guest and
+  share-link visits are not logged and never appear here — and
   **Feedback**, listing the newest feedback sent from the app (type,
   message, sender's email, optional contact, date — newest first,
   up to 100).

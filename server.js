@@ -23,12 +23,13 @@
 // them (name, price as stated, image, product URL) — never invented.
 // See the endpoint below for the details and the fallback behaviour.
 //
-// Visitor tracking + admin panel: every page load is logged server-side
-// in a `visits` table (timestamp, page path, and a sha256 hash of the
-// visitor's IP + user-agent — raw IPs are never stored). When the
-// visitor is signed in, the visit also stores their user_id so the
-// admin's recent-visits list can show their email; signed-out visits
-// show as Guest. The first user
+// Visitor tracking + admin panel: only SIGNED-IN users' page loads
+// are logged, in a `visits` table (timestamp, page path, user_id).
+// Signed-out, guest and share-link page loads are not logged at all —
+// no row is created for them. The visitor identifier is a sha256 hash
+// of the signed-in user's id, peppered with SESSION_SECRET — raw IPs
+// are never stored and no IP is used at all. One row = one page load;
+// unique visitors are counted by distinct signed-in accounts. The first user
 // to sign up is the admin; the ADMIN_EMAIL env var can also name an
 // admin. Only the admin can open /admin and /api/admin/stats.
 // Feedback: signed-in users can send feedback (type + message, optional
@@ -63,15 +64,16 @@ app.use(express.json({ limit: '256kb' }));
 app.use(loadSession);
 
 // ---- Visit tracking (no third-party analytics) --------------------------
-// Every real page load is logged in the `visits` table: when it happened,
-// which page path was loaded, and a visitor identifier that is the sha256
-// hash of the visitor's IP + user-agent, peppered with SESSION_SECRET.
-// Raw IPs are never stored, and the hash cannot be reversed to an IP
-// without the secret. One row = one page load; unique visitors are
-// counted by distinct hashes. When the visitor is signed in, the visit
-// also stores their user_id (never a raw IP) so the admin can see which
-// account visited; signed-out visits have user_id NULL and show as Guest.
-// API calls, static assets (CSS/JS) and non-HTML requests are not counted.
+// ONLY signed-in users' real page loads are logged in the `visits`
+// table: when it happened, which page path was loaded, and the
+// signed-in user's id, so the admin's recent-visits list can show
+// their email. Signed-out, guest and share-link page loads are NOT
+// logged at all — recordVisit returns early and no row is created.
+// The visitor identifier is the sha256 hash of the user's id,
+// peppered with SESSION_SECRET. Raw IPs are never stored and no IP
+// or user-agent is used for tracking. One row = one page load;
+// unique visitors are counted by distinct user ids. API calls,
+// static assets (CSS/JS) and non-HTML requests are not counted.
 // Logging is fire-and-forget — a failed insert must never break the page load.
 function isPageLoad(req) {
   if (req.method !== 'GET') return false;
@@ -83,12 +85,12 @@ function isPageLoad(req) {
 
 async function recordVisit(req) {
   if (!pool) return;
-  const ip = req.ip || '';
-  const ua = req.headers['user-agent'] || '';
-  const visitorHash = sha256(SESSION_SECRET + '|' + ip + '|' + ua);
+  // Only log visits for signed-in users.
+  if (!req.user) return;
+  const visitorHash = sha256(SESSION_SECRET + '|' + req.user.id);
   await pool.query(
     'INSERT INTO visits (visitor_hash, path, user_id) VALUES ($1, $2, $3)',
-    [visitorHash, req.path, req.user ? req.user.id : null]
+    [visitorHash, req.path, req.user.id]
   );
 }
 
@@ -1041,29 +1043,33 @@ app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
 }));
 
 // ---- Admin: visitor stats (admin only) ---------------------------------
-// Total visits = every logged page load, all time. Unique visitors =
-// distinct visitor hashes (one hash per IP + user-agent, so repeat
-// visits from the same visitor count once). "This month" means the
-// current calendar month in the database server's timezone (UTC on
-// Railway). Monthly breakdown covers the last 12 months, newest first.
-// Recent visits list page paths, times and — when the visitor was
-// signed in — their account email (from the stored user_id). Signed-out
-// visits have no email and show as Guest. No visitor hashes and no IPs
-// are ever returned.
+// Total visits = every logged page load, all time — logged page loads
+// are signed-in users only, so signed-out / guest / share-link visits
+// are never counted. Unique visitors = distinct signed-in accounts
+// (distinct user_id), so repeat visits from the same account count
+// once. "This month" means the current calendar month in the database
+// server's timezone (UTC on Railway). Monthly breakdown covers the
+// last 12 months, newest first. Recent visits list page paths, times
+// and the visitor's account email (from the stored user_id). All four
+// queries filter to user_id IS NOT NULL, so any pre-change guest rows
+// (logged before visits became signed-in only) are excluded from the
+// totals. No visitor hashes and no IPs are ever returned.
 app.get('/api/admin/stats', dbRequired, requireAdmin, asyncHandler(async (req, res) => {
   const [total, thisMonth, monthly, recent] = await Promise.all([
-    pool.query(`SELECT COUNT(*)::int AS visits, COUNT(DISTINCT visitor_hash)::int AS uniques FROM visits`),
-    pool.query(`SELECT COUNT(*)::int AS visits, COUNT(DISTINCT visitor_hash)::int AS uniques
-                FROM visits WHERE visited_at >= date_trunc('month', NOW())`),
+    pool.query(`SELECT COUNT(*)::int AS visits, COUNT(DISTINCT user_id)::int AS uniques FROM visits WHERE user_id IS NOT NULL`),
+    pool.query(`SELECT COUNT(*)::int AS visits, COUNT(DISTINCT user_id)::int AS uniques
+                FROM visits WHERE user_id IS NOT NULL AND visited_at >= date_trunc('month', NOW())`),
     pool.query(`SELECT to_char(date_trunc('month', visited_at), 'YYYY-MM') AS month,
                        COUNT(*)::int AS visits,
-                       COUNT(DISTINCT visitor_hash)::int AS uniques
+                       COUNT(DISTINCT user_id)::int AS uniques
                 FROM visits
+                WHERE user_id IS NOT NULL
                 GROUP BY date_trunc('month', visited_at)
                 ORDER BY date_trunc('month', visited_at) DESC
                 LIMIT 12`),
     pool.query(`SELECT v.path, v.visited_at, u.email AS visitor_email
-                FROM visits v LEFT JOIN users u ON u.id = v.user_id
+                FROM visits v JOIN users u ON u.id = v.user_id
+                WHERE v.user_id IS NOT NULL
                 ORDER BY v.visited_at DESC, v.id DESC LIMIT 50`),
   ]);
   res.json({
