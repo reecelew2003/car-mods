@@ -15,6 +15,7 @@
     </div>
     <div id="user-bar" class="hidden">
       <span id="user-email" class="muted"></span>
+      <a id="admin-link" class="btn hidden" href="/admin">Admin</a>
       <button id="logout-btn" class="btn">Log out</button>
     </div>
   </div>
@@ -40,6 +41,28 @@
   <section id="share-view" class="hidden">
     <p class="shared-note">🔗 Shared build — read-only. This is someone's car, shared with this link. <a href="/">Log in to see your own garage</a>.</p>
     <div id="share-content"></div>
+  </section>
+
+  <!-- Admin panel (shown at /admin, admin users only) -->
+  <section id="admin-view" class="card hidden">
+    <div class="row between">
+      <h2>📊 Admin — visitor stats</h2>
+      <a class="btn" href="/">Back to garage</a>
+    </div>
+    <p class="muted">Every page load on this app is counted. A "unique visitor" is one visitor identifier (a hash of IP + browser — raw IPs are never stored). No third-party analytics are used. Months are calendar months in the server's timezone (UTC on Railway).</p>
+    <p id="admin-error" class="error hidden"></p>
+    <div id="admin-stats">
+      <div class="totals">
+        <div class="total"><span class="total-num" id="stat-total-visits">—</span><span class="total-label">Total visits (all time)</span></div>
+        <div class="total"><span class="total-num" id="stat-total-uniques">—</span><span class="total-label">Total unique visitors</span></div>
+        <div class="total"><span class="total-num" id="stat-month-visits">—</span><span class="total-label">Visits this month</span></div>
+        <div class="total"><span class="total-num" id="stat-month-uniques">—</span><span class="total-label">Unique visitors this month</span></div>
+      </div>
+      <h3>Monthly breakdown</h3>
+      <div id="admin-monthly"><p class="muted">Loading…</p></div>
+      <h3>Recent visits</h3>
+      <div id="admin-recent"><p class="muted">Loading…</p></div>
+    </div>
   </section>
 
   <!-- Owner app (shown when signed in) -->

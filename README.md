@@ -29,6 +29,38 @@ Car Mods app, rebuilt as standalone deployable code.
   eBay UK search and a Google Shopping search from what the visitor
   types. Prices come from the seller's own page; nothing here is a
   quoted price.
+- **Admin panel — visitor tracking.** Every page load is counted
+  server-side in a `visits` table: when it happened, which page path
+  was loaded (`/`, `/admin`, `/share/<token>`, …), and a visitor
+  identifier that is the sha256 hash of the visitor's IP address +
+  user-agent, peppered with `SESSION_SECRET`. **What is NOT tracked:**
+  raw IP addresses are never stored, no cookies or fingerprinting
+  beyond that one hash, and no third-party analytics (no Google
+  Analytics or similar) — everything stays in your own Postgres.
+  Repeat visits from the same visitor count once towards "unique
+  visitors". API calls, CSS/JS files and in-app tab switches are not
+  counted — only full page loads.
+
+## Admin panel — how to use it
+
+- **Open it:** sign in, then click **Admin** in the top bar, or go
+  straight to `/admin`. It shows total visits (all time), total unique
+  visitors (all time), visits this month, unique visitors this month,
+  a monthly breakdown (visits + unique visitors per month, newest
+  first, last 12 months), and the 50 most recent visits (page + time).
+- **Who is admin:** the **first user to sign up is automatically the
+  admin** — so sign up first yourself before sharing the link. Anyone
+  else who signs up is a normal user: they get `403 — Admin access
+  only` from `/api/admin/*` and never see the Admin link.
+- **Making someone else admin later:** set the `ADMIN_EMAIL`
+  environment variable (Railway: service Variables) to that user's
+  email address and redeploy. That user is then admin too, even if
+  they signed up before the variable was set. To remove admin access,
+  unset `ADMIN_EMAIL` and, if needed, set `is_admin = false` for that
+  user in Postgres (`UPDATE users SET is_admin = false WHERE
+  email = '...';`). There is no admin UI for managing users.
+- **Months are calendar months in the database server's timezone**
+  (UTC on Railway), so "this month" flips over at midnight UTC.
 
 ## Features
 
@@ -54,17 +86,21 @@ Car Mods app, rebuilt as standalone deployable code.
 - Node.js 18+ + Express — serves the single-page frontend (plain
   HTML/CSS/JS in `public/`, no build step) and a REST API.
 - Postgres via `DATABASE_URL` — tables (`users`, `sessions`, `cars`,
-  `parts`, `plans`) are created on startup if they do not exist.
-  Upgrading from v1: the startup migration adds `user_id`,
+  `parts`, `plans`, `visits`) are created on startup if they do not
+  exist. Upgrading from v1: the startup migration adds `user_id`,
   `share_token` and `shared` to `cars`. Cars created under v1 have no
   owner, so they belong to nobody and are never listed for any user —
-  they are invisible, not leaked.
+  they are invisible, not leaked. Upgrading from v2: the startup
+  migration adds `is_admin` to `users` and creates the `visits` table;
+  existing users keep `is_admin = false`, so set `ADMIN_EMAIL` to
+  name an admin (see "Admin panel" above).
 - API: `POST /api/auth/signup`, `POST /api/auth/login`,
   `POST /api/auth/logout`, `GET /api/auth/me`,
   `GET/POST/PATCH/DELETE /api/cars` (owner only),
   `POST /api/cars/:id/share`, `POST /api/cars/:id/unshare`,
   `POST /api/cars/:id/regenerate-share`,
   `GET /api/share/:token` (public, read-only),
+  `GET /api/admin/stats` (admin only — 403 for everyone else),
   `GET/POST /api/cars/:carId/parts`, `PATCH/DELETE /api/parts/:id`,
   `GET/POST /api/cars/:carId/plans`, `PATCH/DELETE /api/plans/:id`,
   `GET /api/health`. Every owner endpoint returns 401 when signed out.
@@ -125,14 +161,19 @@ You need a Railway account and a GitHub account.
      the app runs on an insecure dev default and sessions are not properly
      protected. If you ever change it, everyone is signed out and must
      log in again.
+   - (Optional) Name: `ADMIN_EMAIL` — Value: your email address. Only
+     needed if you want an admin other than the first user to sign up;
+     see "Admin panel" above.
    
    `PORT` is set automatically by Railway; do not set it yourself.
 5. **Open the app.** Railway gives the service a domain under
    **Settings → Networking → Generate Domain** (or add your own domain).
-   Open that URL — you should see the log-in page. Sign up, and your
-   own garage appears with the example Golf GTI. Delete it and add your
-   own cars. Each account sees only its own garage; share a car with
-   its link only when you want someone to see that one build.
+   Open that URL — you should see the log-in page. **Sign up first
+   yourself: the first account created is the admin** (it gets the
+   Admin panel — see "Admin panel" above). Your own garage appears
+   with the example Golf GTI. Delete it and add your own cars. Each
+   account sees only its own garage; share a car with its link only
+   when you want someone to see that one build.
 
 ## Costs (as of Dec 2026 — check Railway's pricing page)
 

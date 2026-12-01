@@ -35,6 +35,7 @@ function showAuth() {
   currentUser = null;
   $('#app-view').classList.add('hidden');
   $('#share-view').classList.add('hidden');
+  $('#admin-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   $('#auth-view').classList.remove('hidden');
   setAuthMode(authMode);
@@ -52,9 +53,12 @@ function showApp(user) {
   currentUser = user;
   $('#auth-view').classList.add('hidden');
   $('#share-view').classList.add('hidden');
+  $('#admin-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   $('#user-email').textContent = user.email;
+  // The Admin link only appears for admins — everyone else never sees it.
+  $('#admin-link').classList.toggle('hidden', !user.is_admin);
 }
 
 $('#auth-toggle').onclick = (e) => {
@@ -291,6 +295,40 @@ function renderFinderChips() {
   });
 }
 
+// ---- Admin panel --------------------------------------------------------
+// Only reachable at /admin. The API enforces admin access; a non-admin
+// who opens the URL directly sees the 403 message here instead of stats.
+async function loadAdmin() {
+  $('#auth-view').classList.add('hidden');
+  $('#app-view').classList.add('hidden');
+  $('#share-view').classList.add('hidden');
+  $('#admin-view').classList.remove('hidden');
+  try {
+    const stats = await api('/api/admin/stats');
+    $('#admin-error').classList.add('hidden');
+    $('#admin-stats').classList.remove('hidden');
+    $('#stat-total-visits').textContent = stats.total_visits;
+    $('#stat-total-uniques').textContent = stats.total_unique_visitors;
+    $('#stat-month-visits').textContent = stats.this_month_visits;
+    $('#stat-month-uniques').textContent = stats.this_month_unique_visitors;
+    $('#admin-monthly').innerHTML = stats.monthly.length
+      ? `<table class="admin-table"><tr><th>Month</th><th>Visits</th><th>Unique visitors</th></tr>` +
+        stats.monthly.map((m) => `<tr><td>${esc(m.month)}</td><td>${m.visits}</td><td>${m.uniques}</td></tr>`).join('') +
+        '</table>'
+      : '<p class="muted">No visits recorded yet.</p>';
+    $('#admin-recent').innerHTML = stats.recent_visits.length
+      ? `<table class="admin-table"><tr><th>Page</th><th>When</th></tr>` +
+        stats.recent_visits.map((v) => `<tr><td>${esc(v.path)}</td><td>${esc(new Date(v.visited_at).toLocaleString())}</td></tr>`).join('') +
+        '</table>'
+      : '<p class="muted">No visits recorded yet.</p>';
+  } catch (e) {
+    $('#admin-stats').classList.add('hidden');
+    const el = $('#admin-error');
+    el.textContent = e.message;
+    el.classList.remove('hidden');
+  }
+}
+
 // ---- Read-only shared view ------------------------------------------------
 async function loadShare(token) {
   $('#auth-view').classList.add('hidden');
@@ -434,6 +472,19 @@ $('#finder-by-part').onclick = () => {
 (async function boot() {
   const shareMatch = location.pathname.match(/^\/share\/([A-Za-z0-9]+)$/);
   if (shareMatch) { loadShare(shareMatch[1]); return; }
+  if (location.pathname === '/admin') {
+    try {
+      const user = await api('/api/auth/me');
+      currentUser = user;
+      $('#user-bar').classList.remove('hidden');
+      $('#user-email').textContent = user.email;
+      $('#admin-link').classList.toggle('hidden', !user.is_admin);
+      loadAdmin();
+    } catch (e) {
+      showAuth();
+    }
+    return;
+  }
   try {
     const user = await api('/api/auth/me');
     showApp(user);

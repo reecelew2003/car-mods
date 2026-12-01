@@ -17,6 +17,13 @@
 // generic example car (2019 Volkswagen Golf GTI) in their own garage —
 // never shown to any other user. No data, parts, prices or orders from
 // any private app are included anywhere in this code.
+//
+// Visitor tracking + admin panel: every page load is logged server-side
+// in a `visits` table (timestamp, page path, and a sha256 hash of the
+// visitor's IP + user-agent — raw IPs are never stored). The first user
+// to sign up is the admin; the ADMIN_EMAIL env var can also name an
+// admin. Only the admin can open /admin and /api/admin/stats. No
+// third-party analytics are used.
 const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
@@ -33,8 +40,48 @@ const SESSION_SECRET = process.env.SESSION_SECRET || 'dev-only-secret-change-me-
 if (!process.env.SESSION_SECRET) {
   console.warn('WARNING: SESSION_SECRET is not set. Using an insecure dev default — set a long random SESSION_SECRET in Railway before going live.');
 }
+// Optional: the email of the admin user (see README "Admin panel").
+// The first user to sign up is always admin; if ADMIN_EMAIL is set, the
+// user with that email is admin too, even if they signed up later.
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 
 app.use(express.json({ limit: '256kb' }));
+
+// ---- Visit tracking (no third-party analytics) --------------------------
+// Every real page load is logged in the `visits` table: when it happened,
+// which page path was loaded, and a visitor identifier that is the sha256
+// hash of the visitor's IP + user-agent, peppered with SESSION_SECRET.
+// Raw IPs are never stored, and the hash cannot be reversed to an IP
+// without the secret. One row = one page load; unique visitors are
+// counted by distinct hashes. API calls, static assets (CSS/JS) and
+// non-HTML requests are not counted. Logging is fire-and-forget — a
+// failed insert must never break the page load.
+function isPageLoad(req) {
+  if (req.method !== 'GET') return false;
+  if (req.path.startsWith('/api/')) return false;
+  if (/\.(css|js|mjs|png|jpg|jpeg|gif|svg|ico|webp|map|json|woff2?|ttf|eot)$/i.test(req.path)) return false;
+  // Browser navigations send Accept: text/html; fetch()/XHR calls do not.
+  return (req.headers.accept || '').includes('text/html');
+}
+
+async function recordVisit(req) {
+  if (!pool) return;
+  const ip = req.ip || '';
+  const ua = req.headers['user-agent'] || '';
+  const visitorHash = sha256(SESSION_SECRET + '|' + ip + '|' + ua);
+  await pool.query(
+    'INSERT INTO visits (visitor_hash, path) VALUES ($1, $2)',
+    [visitorHash, req.path]
+  );
+}
+
+app.use((req, res, next) => {
+  if (isPageLoad(req)) {
+    recordVisit(req).catch((e) => console.error('Visit logging failed:', e.message));
+  }
+  next();
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 let pool = null;
@@ -61,8 +108,17 @@ async function initDb() {
       id SERIAL PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
+      is_admin BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS visits (
+      id SERIAL PRIMARY KEY,
+      visitor_hash TEXT NOT NULL,
+      path TEXT NOT NULL,
+      visited_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_visits_visited_at ON visits(visited_at);
+    CREATE INDEX IF NOT EXISTS idx_visits_visitor_hash ON visits(visitor_hash);
     CREATE TABLE IF NOT EXISTS sessions (
       id SERIAL PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -120,6 +176,7 @@ async function initDb() {
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS share_token TEXT UNIQUE;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
     CREATE INDEX IF NOT EXISTS idx_cars_user_id ON cars(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
     CREATE INDEX IF NOT EXISTS idx_parts_car_id ON parts(car_id);
@@ -216,12 +273,12 @@ async function loadSession(req, res, next) {
   if (parsed && pool) {
     try {
       const { rows } = await pool.query(
-        `SELECT s.user_id, u.id, u.email FROM sessions s
+        `SELECT s.user_id, u.id, u.email, u.is_admin FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.id = $1 AND s.token_hash = $2 AND s.expires_at > NOW()`,
         [parsed.sessionId, sha256(parsed.token)]
       );
-      if (rows[0]) req.user = { id: rows[0].id, email: rows[0].email };
+      if (rows[0]) req.user = { id: rows[0].id, email: rows[0].email, is_admin: !!rows[0].is_admin };
     } catch (e) {
       console.error('Session lookup failed:', e.message);
     }
@@ -231,6 +288,21 @@ async function loadSession(req, res, next) {
 
 function requireAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Sign in to continue.' });
+  next();
+}
+
+// Admin = the is_admin flag on the user, OR the user whose email matches
+// the ADMIN_EMAIL env var (so an admin can be named without touching
+// the database, even for an account created before the flag existed).
+function isAdminUser(user) {
+  if (!user) return false;
+  if (user.is_admin) return true;
+  return !!ADMIN_EMAIL && String(user.email || '').toLowerCase() === ADMIN_EMAIL;
+}
+
+function requireAdmin(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Sign in to continue.' });
+  if (!isAdminUser(req.user)) return res.status(403).json({ error: 'Admin access only.' });
   next();
 }
 
@@ -275,15 +347,20 @@ app.post('/api/auth/signup', dbRequired, asyncHandler(async (req, res) => {
   const cleanEmail = String(email).trim().toLowerCase();
   const existing = await pool.query('SELECT id FROM users WHERE email = $1', [cleanEmail]);
   if (existing.rows[0]) return res.status(409).json({ error: 'An account with that email already exists. Try logging in instead.' });
+  // The FIRST user to sign up is the admin. The ADMIN_EMAIL env var can
+  // also make a user admin (checked on every request, so it works even
+  // for accounts created before it was set).
+  const { rows: countRows } = await pool.query('SELECT COUNT(*)::int AS n FROM users');
+  const makeAdmin = countRows[0].n === 0 || cleanEmail === ADMIN_EMAIL;
   const hash = await bcrypt.hash(String(password), 10);
   const { rows } = await pool.query(
-    'INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id, email',
-    [cleanEmail, hash]
+    'INSERT INTO users (email, password_hash, is_admin) VALUES ($1, $2, $3) RETURNING id, email, is_admin',
+    [cleanEmail, hash, makeAdmin]
   );
   const user = rows[0];
   await seedExampleForUser(user.id);
   await createSession(res, req, user.id);
-  res.status(201).json({ id: user.id, email: user.email });
+  res.status(201).json({ id: user.id, email: user.email, is_admin: isAdminUser(user) });
 }));
 
 app.post('/api/auth/login', dbRequired, asyncHandler(async (req, res) => {
@@ -298,7 +375,7 @@ app.post('/api/auth/login', dbRequired, asyncHandler(async (req, res) => {
     return res.status(401).json({ error: 'Email or password is incorrect.' });
   }
   await createSession(res, req, user.id);
-  res.json({ id: user.id, email: user.email });
+  res.json({ id: user.id, email: user.email, is_admin: isAdminUser(user) });
 }));
 
 app.post('/api/auth/logout', dbRequired, asyncHandler(async (req, res) => {
@@ -310,7 +387,7 @@ app.post('/api/auth/logout', dbRequired, asyncHandler(async (req, res) => {
 
 app.get('/api/auth/me', dbRequired, (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
-  res.json({ id: req.user.id, email: req.user.email });
+  res.json({ id: req.user.id, email: req.user.email, is_admin: isAdminUser(req.user) });
 });
 
 // ---- Public share view (read-only, no sign-in) --------------------------
@@ -333,6 +410,38 @@ app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
     `SELECT id, title, category, priority, est_cost_pence, target_date, status, notes
      FROM plans WHERE car_id = $1 ORDER BY created_at ASC, id ASC`, [car.id]);
   res.json({ car, parts: parts.rows, plans: plans.rows });
+}));
+
+// ---- Admin: visitor stats (admin only) ---------------------------------
+// Total visits = every logged page load, all time. Unique visitors =
+// distinct visitor hashes (one hash per IP + user-agent, so repeat
+// visits from the same visitor count once). "This month" means the
+// current calendar month in the database server's timezone (UTC on
+// Railway). Monthly breakdown covers the last 12 months, newest first.
+// Recent visits list page paths and times only — no visitor hashes
+// and no IPs are ever returned.
+app.get('/api/admin/stats', dbRequired, requireAdmin, asyncHandler(async (req, res) => {
+  const [total, thisMonth, monthly, recent] = await Promise.all([
+    pool.query(`SELECT COUNT(*)::int AS visits, COUNT(DISTINCT visitor_hash)::int AS uniques FROM visits`),
+    pool.query(`SELECT COUNT(*)::int AS visits, COUNT(DISTINCT visitor_hash)::int AS uniques
+                FROM visits WHERE visited_at >= date_trunc('month', NOW())`),
+    pool.query(`SELECT to_char(date_trunc('month', visited_at), 'YYYY-MM') AS month,
+                       COUNT(*)::int AS visits,
+                       COUNT(DISTINCT visitor_hash)::int AS uniques
+                FROM visits
+                GROUP BY date_trunc('month', visited_at)
+                ORDER BY date_trunc('month', visited_at) DESC
+                LIMIT 12`),
+    pool.query(`SELECT path, visited_at FROM visits ORDER BY visited_at DESC, id DESC LIMIT 50`),
+  ]);
+  res.json({
+    total_visits: total.rows[0].visits,
+    total_unique_visitors: total.rows[0].uniques,
+    this_month_visits: thisMonth.rows[0].visits,
+    this_month_unique_visitors: thisMonth.rows[0].uniques,
+    monthly: monthly.rows,
+    recent_visits: recent.rows,
+  });
 }));
 
 // ---- Cars (owner only) ----------------------------------------------------
