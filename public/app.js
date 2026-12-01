@@ -399,13 +399,13 @@ function renderParts() {
         <button class="btn small" data-edit-part="${p.id}">Edit</button>
         <button class="btn small danger" data-del-part="${p.id}">Delete</button>
       </div>
-    </div>`).join('') : '<p class="muted">No parts match.</p>';
+    </div>`).join('') : (parts.length ? '<p class="muted">No parts match those filters — try clearing your search or filters.</p>' : '<p class="muted">No parts yet — tap “+ Add a part” above to add your first one.</p>');
 
   document.querySelectorAll('[data-part]').forEach((b) => {
     b.onclick = async () => { await api('/api/parts/' + b.dataset.part, 'PATCH', { status: b.dataset.status }); loadSelected(); };
   });
   document.querySelectorAll('[data-del-part]').forEach((b) => {
-    b.onclick = async () => { if (confirm('Delete this part?')) { await api('/api/parts/' + b.dataset.delPart, 'DELETE'); loadSelected(); } };
+    b.onclick = async () => { if (confirm('Delete this part? This can\u2019t be undone.')) { await api('/api/parts/' + b.dataset.delPart, 'DELETE'); loadSelected(); } };
   });
   document.querySelectorAll('[data-edit-part]').forEach((b) => {
     b.onclick = () => {
@@ -439,13 +439,13 @@ function renderPlans() {
         <button class="btn small danger" data-del-plan="${pl.id}">Delete</button>
       </div>
     </div>`;
-  }).join('') : '<p class="muted">No plans yet.</p>';
+  }).join('') : '<p class="muted">No plans yet — tap “+ Add a plan” above to plan your next mod.</p>';
 
   document.querySelectorAll('[data-plan]').forEach((b) => {
     b.onclick = async () => { await api('/api/plans/' + b.dataset.plan, 'PATCH', { status: b.dataset.status }); loadSelected(); };
   });
   document.querySelectorAll('[data-del-plan]').forEach((b) => {
-    b.onclick = async () => { if (confirm('Delete this plan? Parts linked to it stay in the tracker, unlinked.')) { await api('/api/plans/' + b.dataset.delPlan, 'DELETE'); loadSelected(); } };
+    b.onclick = async () => { if (confirm('Delete this plan? Parts linked to it will stay in the tracker, unlinked.')) { await api('/api/plans/' + b.dataset.delPlan, 'DELETE'); loadSelected(); } };
   });
 }
 
@@ -527,7 +527,7 @@ async function showWheelbaseFitment(carId, size) {
     currentFitmentPcd = data.pcd || null;
     const pcdLine = data.pcd
       ? `<strong>PCD ${esc(data.pcd)}</strong>${data.offset_min != null ? ` · offset ${data.offset_min}–${data.offset_max}mm` : ''}`
-      : 'PCD could not be determined from Wheelbase for this car';
+      : 'PCD could not be determined from Wheelbase for this car.';
     const vehicleLine = data.vehicle
       ? `${esc(data.vehicle.make)} ${esc(data.vehicle.model)} — ${esc(data.vehicle.variant)}${data.vehicle.year ? ' · ' + data.vehicle.year : ''}`
       : carLabel;
@@ -539,7 +539,7 @@ async function showWheelbaseFitment(carId, size) {
       <p>${vehicleLine} — ${pcdLine}</p>
       ${sizeChips}
       ${data.error || data.message ? `<p class="muted">${esc(data.error || data.message)}</p>` : ''}
-      <p class="muted">${fitmentResults.length ? `Fitment-checked by Wheelbase for this vehicle — ${data.total} in ${data.size_inch}&Prime; on Wheelbase.` : ''} <a href="${esc(data.wheelbase_url || 'https://www.wheelbasealloys.com/alloy-wheels/fitment-guide')}" target="_blank" rel="noopener">See them on Wheelbase</a></p>`;
+      <p class="muted">${fitmentResults.length ? `Fitment-checked by Wheelbase for this vehicle — ${data.total} wheels in ${data.size_inch}&Prime; listed on Wheelbase.` : ''} <a href="${esc(data.wheelbase_url || 'https://www.wheelbasealloys.com/alloy-wheels/fitment-guide')}" target="_blank" rel="noopener">See them on Wheelbase</a></p>`;
     box.querySelectorAll('[data-fit-size]').forEach((b) => {
       b.onclick = () => showWheelbaseFitment(carId, Number(b.dataset.fitSize));
     });
@@ -549,7 +549,7 @@ async function showWheelbaseFitment(carId, size) {
       renderWheelbaseCards(cards, fitmentResults, data.total, 'fitment');
     }
   } catch (e) {
-    box.innerHTML = `<p class="muted">Wheelbase fitment could not be checked just now (${esc(e.message)}) — use the Wheelbase fitment-guide link below instead.</p>`;
+    box.innerHTML = `<p class="muted">Wheelbase fitment could not be checked just now (${esc(e.message)}) — check it on Wheelbase’s fitment guide instead.</p>`;
   }
 }
 async function showWheelbase(query) {
@@ -573,7 +573,7 @@ async function showWheelbase(query) {
     }
     renderWheelbaseCards(box, wheelbaseResults, data.total, 'search');
   } catch (e) {
-    box.innerHTML = `<p class="muted">Wheelbase could not be reached just now — use the Wheelbase search link below instead.</p>`;
+    box.innerHTML = `<p class="muted">Wheelbase could not be reached just now — use the Wheelbase search link above instead.</p>`;
   }
 }
 async function addWheelbaseToParts(index, btn, source) {
@@ -674,12 +674,12 @@ async function loadAdmin() {
       ? `<table class="admin-table"><tr><th>Month</th><th>Visits</th><th>Unique visitors</th></tr>` +
         stats.monthly.map((m) => `<tr><td>${esc(m.month)}</td><td>${m.visits}</td><td>${m.uniques}</td></tr>`).join('') +
         '</table>'
-      : '<p class="muted">No visits recorded yet.</p>';
+      : '<p class="muted">No signed-in visits recorded yet.</p>';
     $('#admin-recent').innerHTML = stats.recent_visits.length
       ? `<table class="admin-table"><tr><th>Page</th><th>Visitor</th><th>When</th></tr>` +
         stats.recent_visits.map((v) => `<tr><td>${esc(v.path)}</td><td>${esc(v.visitor_email || '—')}</td><td>${esc(new Date(v.visited_at).toLocaleString())}</td></tr>`).join('') +
         '</table>'
-      : '<p class="muted">No visits recorded yet.</p>';
+      : '<p class="muted">No signed-in visits recorded yet.</p>';
   } catch (e) {
     // Stats failed — show the error but keep the tabs (including the
     // Feedback tab) visible, so feedback is still reachable.
@@ -698,7 +698,7 @@ async function loadAdmin() {
           <div class="meta">${esc(f.message)}</div>
           <div class="meta">${esc(f.user_email)}${f.contact ? ' · Contact: ' + esc(f.contact) : ''}</div>
         </div>`).join('')
-      : '<p class="muted">No feedback yet.</p>';
+      : '<p class="muted">No feedback yet — feedback sent from the app will appear here.</p>';
   } catch (e) {
     $('#admin-feedback').innerHTML = `<p class="muted">Feedback could not be loaded (${esc(e.message)}).</p>`;
   }
@@ -738,7 +738,7 @@ async function loadShare(token) {
             <div class="row between"><h4>${esc(p.name)}</h4><span>${gbp(p.price_pence)}</span></div>
             <div class="meta">${[p.category, p.seller, p.status].filter(Boolean).map(esc).join(' · ')}</div>
             ${p.notes ? `<div class="meta">${esc(p.notes)}</div>` : ''}
-          </div>`).join('') : '<p class="muted">No parts yet.</p>'}
+          </div>`).join('') : '<p class="muted">No parts tracked for this car yet.</p>'}
       </section>
       <section class="card">
         <h3>Mod plans</h3>
@@ -751,10 +751,10 @@ async function loadShare(token) {
             ${pl.notes ? `<div class="meta">${esc(pl.notes)}</div>` : ''}
             <div class="meta">Linked parts: ${lf}/${linked.length} fitted</div>
           </div>`;
-        }).join('') : '<p class="muted">No plans yet.</p>'}
+        }).join('') : '<p class="muted">No mod plans for this car yet.</p>'}
       </section>`;
   } catch (e) {
-    $('#share-content').innerHTML = `<section class="card"><h3>Link not available</h3><p class="muted">${esc(e.message)}</p><p><a href="/">Go to Car Mods</a></p></section>`;
+    $('#share-content').innerHTML = `<section class="card"><h3>Share link not available</h3><p class="muted">${esc(e.message)}</p><p><a href="/">Go to Car Mods</a></p></section>`;
   }
 }
 
@@ -797,7 +797,7 @@ async function lookupReg() {
     const bits = [];
     if (data.fuel_type) bits.push(data.fuel_type);
     if (data.engine_capacity_cc) bits.push(data.engine_capacity_cc + 'cc');
-    if (data.tax_status) bits.push('tax: ' + data.tax_status);
+    if (data.tax_status) bits.push('Tax: ' + data.tax_status);
     if (data.mot_status) bits.push('MOT: ' + data.mot_status + (data.mot_expiry_date ? ' until ' + data.mot_expiry_date : ''));
     const found = [data.make, data.year, data.colour].filter(Boolean).join(' · ');
     status.textContent = 'Found: ' + (found || 'vehicle') + (bits.length ? ' — DVLA: ' + bits.join(', ') + '.' : '.') +
@@ -853,7 +853,7 @@ $('#edit-car-form').addEventListener('submit', async (e) => {
   } catch (err) { alert(err.message); }
 });
 $('#delete-car').onclick = async () => {
-  if (!confirm('Delete this car and all its parts and plans?')) return;
+  if (!confirm('Delete this car and all its parts and plans? This can\u2019t be undone.')) return;
   await api('/api/cars/' + selectedCarId, 'DELETE');
   selectedCarId = null;
   loadCars();

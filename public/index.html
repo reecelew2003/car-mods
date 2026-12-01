@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Car Mods — track parts &amp; plans for any car</title>
+<title>Car Mods — Track parts &amp; plans for any car</title>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -37,7 +37,7 @@
   <!-- Sign in / sign up (shown when not signed in) -->
   <section id="auth-view" class="card hidden">
     <h2 id="auth-title">Log in</h2>
-    <p class="muted">Your garage is private — only you can see your cars. Sign in to see yours, or create an account to start one.</p>
+    <p class="muted">Your garage is private — only you can see your cars. Log in to open yours, or create an account to start a new one.</p>
     <form id="auth-form" class="form-grid">
       <input name="email" type="email" placeholder="Email" required autocomplete="email">
       <input name="password" type="password" placeholder="Password (at least 8 characters)" required autocomplete="current-password" minlength="8">
@@ -59,7 +59,7 @@
       <h2>📊 Admin</h2>
       <a class="btn" href="/">Back to garage</a>
     </div>
-    <p class="muted">Only signed-in users' page loads are counted — signed-out, guest and share-link visits are not logged at all. A "unique visitor" is one signed-in account. No IP addresses are stored, and no third-party analytics are used. Months are calendar months in the server's timezone (UTC on Railway).</p>
+    <p class="muted">Only signed-in users' page loads are counted — signed-out, guest and share-link visits are not logged at all. A “unique visitor” is one signed-in account. No IP addresses are stored, and no third-party analytics are used. Months are calendar months in the server's time zone (UTC on Railway).</p>
     <p id="admin-error" class="error hidden"></p>
     <div id="admin-stats">
       <nav class="tabs admin-tabs">
@@ -102,13 +102,13 @@
           <input id="reg-lookup-input" placeholder="Registration, e.g. AB12CDE" autocomplete="off" maxlength="8">
           <button type="button" id="reg-lookup-btn" class="btn primary">Look up</button>
         </div>
-        <p id="reg-lookup-status" class="muted">DVLA fills in make, year and colour — it doesn't give the model or trim, so pick those below.</p>
+        <p id="reg-lookup-status" class="muted">DVLA fills in make, year and colour — it doesn’t give the model or trim, so pick those below.</p>
       </div>
-      <select name="make" required></select>
+      <select name="make" required aria-label="Make"></select>
       <input name="make_other" placeholder="Make (type your own)" class="hidden">
-      <select name="model" required></select>
+      <select name="model" required aria-label="Model"></select>
       <input name="model_other" placeholder="Model (type your own)" class="hidden">
-      <select name="year"></select>
+      <select name="year" aria-label="Year"></select>
       <input name="trim" placeholder="Trim / spec (e.g. Mk7.5 GTI)">
       <input name="registration" placeholder="Registration">
       <input name="colour" placeholder="Colour">
@@ -133,7 +133,7 @@
         </div>
       </div>
       <div id="share-panel" class="hidden">
-        <p class="muted">Share this car read-only: anyone with the link can view this car, its parts and plans, without signing in. They can't edit anything, and they can't see your other cars.</p>
+        <p class="muted">Share this car as read-only: anyone with the link can view this car, its parts and plans, without signing in. They can’t edit anything or see your other cars.</p>
         <div id="share-on" class="hidden">
           <input id="share-link" readonly>
           <div class="row">
@@ -148,11 +148,11 @@
         </div>
       </div>
       <form id="edit-car-form" class="form-grid hidden">
-        <select name="make" required></select>
+        <select name="make" required aria-label="Make"></select>
         <input name="make_other" placeholder="Make (type your own)" class="hidden">
-        <select name="model" required></select>
+        <select name="model" required aria-label="Model"></select>
         <input name="model_other" placeholder="Model (type your own)" class="hidden">
-        <select name="year"></select>
+        <select name="year" aria-label="Year"></select>
         <input name="trim" placeholder="Trim / spec">
         <input name="registration" placeholder="Registration">
         <input name="colour" placeholder="Colour">
@@ -181,6 +181,7 @@
         <h3>Parts</h3>
         <button id="show-add-part" class="btn">+ Add a part</button>
       </div>
+      <p class="muted">Move a part through Watching → Wanted → Ordered → Delivered → Fitted. Dates are stamped automatically when a part reaches Ordered, Delivered or Fitted.</p>
       <form id="add-part-form" class="form-grid hidden">
         <input name="name" placeholder="Part name" required>
         <select name="category">
@@ -222,6 +223,7 @@
         <h3>Mod plans</h3>
         <button id="show-add-plan" class="btn">+ Add a plan</button>
       </div>
+      <p class="muted">Plan your next mods, link parts to them, and track progress and spend on each plan.</p>
       <form id="add-plan-form" class="form-grid hidden">
         <input name="title" placeholder="Plan title" required>
         <select name="category">
@@ -247,13 +249,13 @@
     <!-- Finder -->
     <section id="tab-finder" class="card tabpane hidden">
       <h3>Parts finder</h3>
-      <p class="muted">No listings are stored here — this builds a search on eBay UK and Google Shopping from what you type. Prices come from the seller's own page; nothing here is a quoted price. For wheels, pick a car and it first shows wheels Wheelbase has fitment-checked for that exact car, with its PCD (e.g. 4x108) from Wheelbase's own fitment data — with an "Add to parts" button — plus Wheelbase's site search and fitment guide. If the PCD can't be determined for a car, it says so instead of guessing.</p>
+      <p class="muted">Search for a part and we’ll build a search on eBay UK and Google Shopping — prices come from the seller’s own page, so nothing here is a quoted price. For wheels, pick a car first: we’ll show wheels Wheelbase has fitment-checked for that exact car, with its PCD (e.g. 4x108) and an “Add to parts” button. If the PCD can’t be worked out, we’ll say so instead of guessing.</p>
       <div class="form-grid">
         <input id="finder-part" placeholder="Part name (e.g. coilovers)">
         <select id="finder-car-select" aria-label="Car"></select>
         <button id="finder-by-part" class="btn primary">Search by part</button>
       </div>
-      <h4>Or browse by car</h4>
+      <h4>Or browse by car — pick a category</h4>
       <div id="finder-chips" class="chips"></div>
       <div id="finder-results"></div>
     </section>
@@ -261,12 +263,12 @@
     <!-- Similar cars for sale -->
     <section id="tab-similar" class="card tabpane hidden">
       <h3>Similar cars for sale</h3>
-      <p class="muted">Cars like this one — same make and model, similar year and trim where known — for sale on eBay, Facebook Marketplace and AutoTrader. These are search links to each site, not listings from this app: prices, mileage, location and condition are on the seller's own page, and nothing here is a quoted listing.</p>
+      <p class="muted">Cars like this one — same make and model, similar year and trim where known — for sale on eBay, Facebook Marketplace and AutoTrader. These are search links to each site, not listings from this app: prices, mileage, location and condition are on the seller’s own page.</p>
       <div id="similar-results"><p class="muted">Loading…</p></div>
     </section>
   </div>
 
-  <p id="empty-state" class="muted">No cars yet — add your first car above.</p>
+  <p id="empty-state" class="muted">No cars yet — tap “+ Add a car” above to add your first one.</p>
   </div>
 </main>
 
@@ -280,12 +282,12 @@
     <p class="muted">Found a bug, got an idea, or just want to say something? It goes straight to the admin.</p>
     <form id="feedback-form" class="form-grid">
       <select name="type" class="span2" required>
-        <option value="">What is this about?...</option>
+        <option value="">What is this about?…</option>
         <option>Bug</option>
         <option>Idea</option>
         <option>Other</option>
       </select>
-      <textarea name="message" class="span2" rows="5" placeholder="Tell us what happened, or what you'd like to see..." required maxlength="2000"></textarea>
+      <textarea name="message" class="span2" rows="5" placeholder="Tell us what happened, or what you’d like to see…" required maxlength="2000"></textarea>
       <input name="contact" class="span2" type="text" placeholder="Contact (optional — only if you want a reply)" maxlength="200" autocomplete="email">
       <p id="feedback-status" class="muted span2 hidden"></p>
       <button class="btn primary span2" type="submit" id="feedback-submit">Send feedback</button>

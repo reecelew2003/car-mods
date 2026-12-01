@@ -464,7 +464,7 @@ app.get('/api/finder/wheelbase', requireAuth, asyncHandler(async (req, res) => {
     console.error('Wheelbase fetch failed:', e.message);
     const result = {
       listings: [], total: 0, searched_terms: searched,
-      error: 'Wheelbase could not be reached just now — use the Wheelbase search link below instead.',
+      error: 'Wheelbase could not be reached just now — use the Wheelbase search link above instead.',
       fallback_url: `${WHEELBASE_BASE}/search?q=${encodeURIComponent(q)}`,
       suggestions: WHEELBASE_BRANDS.slice(0, 8),
     };
@@ -597,11 +597,11 @@ async function resolveWheelbaseVehicle(car) {
   const wanted = MAKE_ALIASES[norm(car.make)] || norm(car.make);
   const maker = makes.find((m) => norm(m.Manufacturer) === wanted)
     || makes.find((m) => norm(m.Manufacturer).startsWith(wanted) || wanted.startsWith(norm(m.Manufacturer)));
-  if (!maker) return { error: `Wheelbase doesn't list the make "${car.make}" in its fitment guide, so the PCD can't be determined from Wheelbase for this car. Use the Wheelbase fitment-guide link to check it there.` };
+  if (!maker) return { error: `Wheelbase doesn’t list the make "${car.make}" in its fitment guide, so the PCD can't be determined from Wheelbase for this car. Use the Wheelbase fitment-guide link to check it there.` };
   const { Models } = await wbApi({ Maker: maker, c: 'WheelSelector', m: 'getModelsForManufacturer' });
   if (!Array.isArray(Models)) throw new Error('Wheelbase returned an unexpected response');
   const model = pickWheelbaseModel(Models, car.model, car.trim);
-  if (!model) return { error: `Wheelbase doesn't list the model "${car.model}" for ${maker.Manufacturer} in its fitment guide, so the PCD can't be determined from Wheelbase for this car. Use the Wheelbase fitment-guide link to check it there.` };
+  if (!model) return { error: `Wheelbase doesn’t list the model "${car.model}" for ${maker.Manufacturer} in its fitment guide, so the PCD can't be determined from Wheelbase for this car. Use the Wheelbase fitment-guide link to check it there.` };
   if (!car.year) return { error: 'Add the year to this car first — Wheelbase picks the variant (and its PCD) by year range.' };
   const { Variants } = await wbApi({ Model: model, c: 'WheelSelector', m: 'getVariantsForModel' });
   if (!Array.isArray(Variants)) throw new Error('Wheelbase returned an unexpected response');
@@ -609,7 +609,7 @@ async function resolveWheelbaseVehicle(car) {
     const y = parseVariantYears(v.Variant);
     return y && car.year >= y.start && car.year <= y.end;
   });
-  if (!variant) return { error: `Wheelbase doesn't list a variant of the ${maker.Manufacturer} ${model.Model} covering ${car.year}, so the PCD can't be determined from Wheelbase for this car. Use the Wheelbase fitment-guide link to check it there.` };
+  if (!variant) return { error: `Wheelbase doesn’t list a variant of the ${maker.Manufacturer} ${model.Model} covering ${car.year}, so the PCD can't be determined from Wheelbase for this car. Use the Wheelbase fitment-guide link to check it there.` };
   const { Sizes } = await wbApi({ Variant: variant, c: 'WheelSelector', m: 'getSizesForVariant' });
   return { maker, model, variant, sizes: Array.isArray(Sizes) ? Sizes : [] };
 }
@@ -662,7 +662,7 @@ app.get('/api/finder/wheelbase-fitment', dbRequired, requireAuth, asyncHandler(a
   const carId = Number(req.query.carId);
   if (!carId) return res.status(400).json({ error: 'Pick a car from your garage first.' });
   const car = await ownCar(req.user.id, carId);
-  if (!car) return res.status(404).json({ error: 'car not found' });
+  if (!car) return res.status(404).json({ error: 'Car not found.' });
   const wantedSize = req.query.size ? Number(req.query.size) : null;
   const cacheKey = carId + ':' + (wantedSize || 'auto');
   const cached = fitmentCache.get(cacheKey);
@@ -799,7 +799,7 @@ app.get('/api/similar-cars', dbRequired, requireAuth, asyncHandler(async (req, r
       car: { id: car.id, make, model, trim, year },
       query: null,
       links: [],
-      message: 'Add a make and model to this car first — similar-car searches need at least those two.',
+      message: 'Add a make and model to this car first — similar-car searches need both.',
     });
   }
 
@@ -1125,7 +1125,7 @@ app.get('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
 
 app.post('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const { make, model, year, trim, registration, colour, notes } = req.body || {};
-  if (!make || !model) return res.status(400).json({ error: 'make and model are required' });
+  if (!make || !model) return res.status(400).json({ error: 'Choose a make and model for the car.' });
   const { rows } = await pool.query(
     `INSERT INTO cars (user_id, make, model, year, trim, registration, colour, notes)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
@@ -1136,7 +1136,7 @@ app.post('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => 
 
 app.patch('/api/cars/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const c = await ownCar(req.user.id, req.params.id);
-  if (!c) return res.status(404).json({ error: 'car not found' });
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
   const b = req.body || {};
   const { rows } = await pool.query(
     `UPDATE cars SET make = $2, model = $3, year = $4, trim = $5,
@@ -1155,7 +1155,7 @@ app.patch('/api/cars/:id', dbRequired, requireAuth, asyncHandler(async (req, res
 
 app.delete('/api/cars/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const c = await ownCar(req.user.id, req.params.id);
-  if (!c) return res.status(404).json({ error: 'car not found' });
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
   await pool.query('DELETE FROM cars WHERE id = $1', [req.params.id]);
   res.json({ ok: true });
 }));
@@ -1163,7 +1163,7 @@ app.delete('/api/cars/:id', dbRequired, requireAuth, asyncHandler(async (req, re
 // ---- Sharing controls (owner only) ---------------------------------------
 app.post('/api/cars/:id/share', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const c = await ownCar(req.user.id, req.params.id);
-  if (!c) return res.status(404).json({ error: 'car not found' });
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
   const token = crypto.randomBytes(24).toString('hex');
   const { rows } = await pool.query(
     'UPDATE cars SET shared = TRUE, share_token = $2 WHERE id = $1 RETURNING *',
@@ -1174,14 +1174,14 @@ app.post('/api/cars/:id/share', dbRequired, requireAuth, asyncHandler(async (req
 
 app.post('/api/cars/:id/unshare', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const c = await ownCar(req.user.id, req.params.id);
-  if (!c) return res.status(404).json({ error: 'car not found' });
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
   await pool.query('UPDATE cars SET shared = FALSE, share_token = NULL WHERE id = $1', [req.params.id]);
   res.json({ shared: false });
 }));
 
 app.post('/api/cars/:id/regenerate-share', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const c = await ownCar(req.user.id, req.params.id);
-  if (!c) return res.status(404).json({ error: 'car not found' });
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
   if (!c.shared) return res.status(400).json({ error: 'Sharing is off for this car. Turn sharing on first.' });
   const token = crypto.randomBytes(24).toString('hex');
   const { rows } = await pool.query(
@@ -1194,7 +1194,7 @@ app.post('/api/cars/:id/regenerate-share', dbRequired, requireAuth, asyncHandler
 // ---- Parts (owner only) ---------------------------------------------------
 app.get('/api/cars/:carId/parts', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const c = await ownCar(req.user.id, req.params.carId);
-  if (!c) return res.status(404).json({ error: 'car not found' });
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
   const { rows } = await pool.query(
     'SELECT * FROM parts WHERE car_id = $1 ORDER BY created_at DESC, id DESC', [req.params.carId]);
   res.json(rows);
@@ -1202,15 +1202,15 @@ app.get('/api/cars/:carId/parts', dbRequired, requireAuth, asyncHandler(async (r
 
 app.post('/api/cars/:carId/parts', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const c = await ownCar(req.user.id, req.params.carId);
-  if (!c) return res.status(404).json({ error: 'car not found' });
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
   const b = req.body || {};
-  if (!b.name) return res.status(400).json({ error: 'name is required' });
-  if (b.status && !PART_STATUSES.includes(b.status)) return res.status(400).json({ error: 'invalid status' });
+  if (!b.name) return res.status(400).json({ error: 'Give the part a name.' });
+  if (b.status && !PART_STATUSES.includes(b.status)) return res.status(400).json({ error: "That status isn't recognised." });
   const status = b.status || 'watching';
   // A part can only be linked to a plan on this same car.
   if (b.plan_id) {
     const plan = await pool.query('SELECT id FROM plans WHERE id = $1 AND car_id = $2', [b.plan_id, req.params.carId]);
-    if (!plan.rows[0]) return res.status(400).json({ error: 'plan not found on this car' });
+    if (!plan.rows[0]) return res.status(400).json({ error: "That plan doesn't belong to this car." });
   }
   const { rows } = await pool.query(
     `INSERT INTO parts (car_id, name, category, price_pence, seller, order_ref, tracking_ref,
@@ -1227,14 +1227,14 @@ app.post('/api/cars/:carId/parts', dbRequired, requireAuth, asyncHandler(async (
 app.patch('/api/parts/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const b = req.body || {};
   const car = await ownCarForPart(req.user.id, req.params.id);
-  if (!car) return res.status(404).json({ error: 'part not found' });
+  if (!car) return res.status(404).json({ error: 'Part not found.' });
   const cur = await pool.query('SELECT * FROM parts WHERE id = $1', [req.params.id]);
   const p = cur.rows[0];
   const status = b.status || p.status;
-  if (!PART_STATUSES.includes(status)) return res.status(400).json({ error: 'invalid status' });
+  if (!PART_STATUSES.includes(status)) return res.status(400).json({ error: "That status isn't recognised." });
   if (b.plan_id !== undefined && b.plan_id !== null) {
     const plan = await pool.query('SELECT id FROM plans WHERE id = $1 AND car_id = $2', [b.plan_id, car.id]);
-    if (!plan.rows[0]) return res.status(400).json({ error: 'plan not found on this car' });
+    if (!plan.rows[0]) return res.status(400).json({ error: "That plan doesn't belong to this car." });
   }
   // Stamp the matching date automatically when a status is reached.
   const dateOrdered = b.date_ordered !== undefined ? toStrOrNull(b.date_ordered)
@@ -1264,7 +1264,7 @@ app.patch('/api/parts/:id', dbRequired, requireAuth, asyncHandler(async (req, re
 
 app.delete('/api/parts/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const car = await ownCarForPart(req.user.id, req.params.id);
-  if (!car) return res.status(404).json({ error: 'part not found' });
+  if (!car) return res.status(404).json({ error: 'Part not found.' });
   await pool.query('DELETE FROM parts WHERE id = $1', [req.params.id]);
   res.json({ ok: true });
 }));
@@ -1272,7 +1272,7 @@ app.delete('/api/parts/:id', dbRequired, requireAuth, asyncHandler(async (req, r
 // ---- Plans (owner only) ---------------------------------------------------
 app.get('/api/cars/:carId/plans', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const c = await ownCar(req.user.id, req.params.carId);
-  if (!c) return res.status(404).json({ error: 'car not found' });
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
   const { rows } = await pool.query(
     'SELECT * FROM plans WHERE car_id = $1 ORDER BY created_at ASC, id ASC', [req.params.carId]);
   res.json(rows);
@@ -1280,10 +1280,10 @@ app.get('/api/cars/:carId/plans', dbRequired, requireAuth, asyncHandler(async (r
 
 app.post('/api/cars/:carId/plans', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const c = await ownCar(req.user.id, req.params.carId);
-  if (!c) return res.status(404).json({ error: 'car not found' });
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
   const b = req.body || {};
-  if (!b.title) return res.status(400).json({ error: 'title is required' });
-  if (b.status && !PLAN_STATUSES.includes(b.status)) return res.status(400).json({ error: 'invalid status' });
+  if (!b.title) return res.status(400).json({ error: 'Give the plan a title.' });
+  if (b.status && !PLAN_STATUSES.includes(b.status)) return res.status(400).json({ error: "That status isn't recognised." });
   const { rows } = await pool.query(
     `INSERT INTO plans (car_id, title, category, priority, est_cost_pence, target_date, status, notes)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
@@ -1296,10 +1296,10 @@ app.post('/api/cars/:carId/plans', dbRequired, requireAuth, asyncHandler(async (
 app.patch('/api/plans/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const b = req.body || {};
   const car = await ownCarForPlan(req.user.id, req.params.id);
-  if (!car) return res.status(404).json({ error: 'plan not found' });
+  if (!car) return res.status(404).json({ error: 'Plan not found.' });
   const cur = await pool.query('SELECT * FROM plans WHERE id = $1', [req.params.id]);
   const p = cur.rows[0];
-  if (b.status && !PLAN_STATUSES.includes(b.status)) return res.status(400).json({ error: 'invalid status' });
+  if (b.status && !PLAN_STATUSES.includes(b.status)) return res.status(400).json({ error: "That status isn't recognised." });
   const { rows } = await pool.query(
     `UPDATE plans SET title = $2, category = $3, priority = $4, est_cost_pence = $5,
        target_date = $6, status = $7, notes = $8 WHERE id = $1 RETURNING *`,
@@ -1316,7 +1316,7 @@ app.patch('/api/plans/:id', dbRequired, requireAuth, asyncHandler(async (req, re
 
 app.delete('/api/plans/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const car = await ownCarForPlan(req.user.id, req.params.id);
-  if (!car) return res.status(404).json({ error: 'plan not found' });
+  if (!car) return res.status(404).json({ error: 'Plan not found.' });
   await pool.query('DELETE FROM plans WHERE id = $1', [req.params.id]);
   res.json({ ok: true });
 }));

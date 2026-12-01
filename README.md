@@ -117,9 +117,10 @@ Car Mods app, rebuilt as standalone deployable code.
   email. Signed-out, guest and share-link visits are **not logged at
   all** — no visit row is created for them. **What is NOT tracked:**
   raw IP addresses are never stored (no IP or user-agent is used for
-  tracking at all), no cookies or fingerprinting beyond the signed-in
-  account, and no third-party analytics (no Google Analytics or
-  similar) — everything stays in your own Postgres. Repeat visits
+  tracking at all), there is no fingerprinting — visits are linked
+  only to the signed-in account — and no third-party analytics
+  (no Google Analytics or similar) are used — everything stays in
+  your own Postgres. Repeat visits
   from the same signed-in account count once towards "unique
   visitors". API calls, CSS/JS files and in-app tab switches are not
   counted — only full page loads.
@@ -133,8 +134,8 @@ Car Mods app, rebuilt as standalone deployable code.
   visitors per month, newest first, last 12 months) and the 50 most
   recent visits (page, when, and the signed-in visitor's email).
   Only signed-in visits are counted — signed-out, guest and
-  share-link visits are not logged and never appear here — and
-  **Feedback**, listing the newest feedback sent from the app (type,
+  share-link visits are not logged and never appear here.
+  **Feedback** — the newest feedback sent from the app (type,
   message, sender's email, optional contact, date — newest first,
   up to 100).
 - **Who is admin:** the **first user to sign up is automatically the
@@ -148,8 +149,8 @@ Car Mods app, rebuilt as standalone deployable code.
   unset `ADMIN_EMAIL` and, if needed, set `is_admin = false` for that
   user in Postgres (`UPDATE users SET is_admin = false WHERE
   email = '...';`). There is no admin UI for managing users.
-- **Months are calendar months in the database server's timezone**
-  (UTC on Railway), so "this month" flips over at midnight UTC.
+- **Months are calendar months in the database server's time zone**
+  (UTC on Railway), so “this month” flips over at midnight UTC.
 
 ## Similar cars for sale
 
@@ -191,9 +192,10 @@ opening a share link never see it). It opens a small form:
 
 Submitting saves it in the `feedback` table (`POST /api/feedback`,
 signed in only). The admin sees submitted feedback in the admin
-panel, on its own **Feedback** tab — newest first, up to 100 entries, each with its type, message, the sender's
-email, the optional contact, and the date
-(`GET /api/admin/feedback`, admin only — everyone else gets 403).
+panel, on its own **Feedback** tab — newest first, up to 100 entries,
+each with its type, message, the sender's email, the optional contact
+and the date (`GET /api/admin/feedback`, admin only — everyone else
+gets 403).
 No IP address is stored with feedback.
 
 ## Registration lookup
