@@ -373,6 +373,72 @@ function finderLinks(query) {
 // be reached or returns nothing, the Wheelbase search link below is
 // the fallback — listings are never invented.
 let wheelbaseResults = [];
+let fitmentResults = [];
+let currentFitmentPcd = null; // PCD of the car the fitment cards are for, if known.
+// Shared card renderer for Wheelbase listings, used by both the brand
+// search and the PCD fitment search. `source` tells the Add button
+// which result array the card came from.
+function renderWheelbaseCards(box, listings, total, source) {
+  box.innerHTML = `<h4>Wheelbase Alloys — ${listings.length} shown${total > listings.length ? ' of ' + total : ''} (live from Wheelbase)</h4>` +
+    listings.map((w, i) => `
+    <div class="wb-card">
+      ${w.image_url ? `<img class="wb-img" src="${esc(w.image_url)}" alt="" loading="lazy">` : ''}
+      <div class="wb-body">
+        <div class="row between"><h4>${esc(w.name)}</h4><span>${esc(w.price_label || '—')}</span></div>
+        <div class="meta">${esc(w.detail)}</div>
+        <div class="row">
+          <a class="btn small" href="${esc(w.url)}" target="_blank" rel="noopener">View on Wheelbase</a>
+          <button class="btn small primary" data-wb-add="${i}" data-wb-source="${source}">+ Add to parts</button>
+        </div>
+      </div>
+    </div>`).join('');
+  box.querySelectorAll('[data-wb-add]').forEach((b) => {
+    b.onclick = () => addWheelbaseToParts(Number(b.dataset.wbAdd), b, b.dataset.wbSource);
+  });
+}
+// ---- Wheelbase fitment by vehicle (PCD) ---------------------------------
+// When a car from the garage is picked and the search is about wheels,
+// the server resolves that car to a Wheelbase variant, reads the PCD
+// from Wheelbase's own fitment data, and returns only wheels Wheelbase
+// has fitment-checked for that exact vehicle. Nothing here guesses a
+// PCD — if the server could not determine one, its message says so.
+async function showWheelbaseFitment(carId, size) {
+  const box = $('#wheelbase-fitment-results');
+  if (!box) return;
+  const car = cars.find((c) => c.id === carId);
+  const carLabel = car ? [car.year, car.make, car.model].filter(Boolean).join(' ') : 'your car';
+  box.innerHTML = `<p class="muted">Checking Wheelbase fitment for ${esc(carLabel)}…</p>`;
+  try {
+    const data = await api(`/api/finder/wheelbase-fitment?carId=${carId}` + (size ? `&size=${size}` : ''));
+    fitmentResults = data.listings || [];
+    currentFitmentPcd = data.pcd || null;
+    const pcdLine = data.pcd
+      ? `<strong>PCD ${esc(data.pcd)}</strong>${data.offset_min != null ? ` · offset ${data.offset_min}–${data.offset_max}mm` : ''}`
+      : 'PCD could not be determined from Wheelbase for this car';
+    const vehicleLine = data.vehicle
+      ? `${esc(data.vehicle.make)} ${esc(data.vehicle.model)} — ${esc(data.vehicle.variant)}${data.vehicle.year ? ' · ' + data.vehicle.year : ''}`
+      : carLabel;
+    const sizeChips = (data.sizes || []).length
+      ? `<div class="chips">` + data.sizes.map((s) =>
+        `<button class="chip${s.inch === data.size_inch ? ' active' : ''}" data-fit-size="${s.inch}">${s.inch}&Prime;</button>`).join('') + '</div>'
+      : '';
+    box.innerHTML = `<h4>🔧 Wheels that fit ${esc(carLabel)}</h4>
+      <p>${vehicleLine} — ${pcdLine}</p>
+      ${sizeChips}
+      ${data.error || data.message ? `<p class="muted">${esc(data.error || data.message)}</p>` : ''}
+      <p class="muted">${fitmentResults.length ? `Fitment-checked by Wheelbase for this vehicle — ${data.total} in ${data.size_inch}&Prime; on Wheelbase.` : ''} <a href="${esc(data.wheelbase_url || 'https://www.wheelbasealloys.com/alloy-wheels/fitment-guide')}" target="_blank" rel="noopener">See them on Wheelbase</a></p>`;
+    box.querySelectorAll('[data-fit-size]').forEach((b) => {
+      b.onclick = () => showWheelbaseFitment(carId, Number(b.dataset.fitSize));
+    });
+    if (fitmentResults.length) {
+      const cards = document.createElement('div');
+      box.appendChild(cards);
+      renderWheelbaseCards(cards, fitmentResults, data.total, 'fitment');
+    }
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Wheelbase fitment could not be checked just now (${esc(e.message)}) — use the Wheelbase fitment-guide link below instead.</p>`;
+  }
+}
 async function showWheelbase(query) {
   const box = $('#wheelbase-results');
   if (!box) return;
@@ -392,28 +458,13 @@ async function showWheelbase(query) {
       });
       return;
     }
-    box.innerHTML = `<h4>Wheelbase Alloys — ${wheelbaseResults.length} shown${data.total > wheelbaseResults.length ? ' of ' + data.total : ''} (live from Wheelbase)</h4>` +
-      wheelbaseResults.map((w, i) => `
-      <div class="wb-card">
-        ${w.image_url ? `<img class="wb-img" src="${esc(w.image_url)}" alt="" loading="lazy">` : ''}
-        <div class="wb-body">
-          <div class="row between"><h4>${esc(w.name)}</h4><span>${esc(w.price_label || '—')}</span></div>
-          <div class="meta">${esc(w.detail)}</div>
-          <div class="row">
-            <a class="btn small" href="${esc(w.url)}" target="_blank" rel="noopener">View on Wheelbase</a>
-            <button class="btn small primary" data-wb-add="${i}">+ Add to parts</button>
-          </div>
-        </div>
-      </div>`).join('');
-    box.querySelectorAll('[data-wb-add]').forEach((b) => {
-      b.onclick = () => addWheelbaseToParts(Number(b.dataset.wbAdd), b);
-    });
+    renderWheelbaseCards(box, wheelbaseResults, data.total, 'search');
   } catch (e) {
     box.innerHTML = `<p class="muted">Wheelbase could not be reached just now — use the Wheelbase search link below instead.</p>`;
   }
 }
-async function addWheelbaseToParts(index, btn) {
-  const w = wheelbaseResults[index];
+async function addWheelbaseToParts(index, btn, source) {
+  const w = (source === 'fitment' ? fitmentResults : wheelbaseResults)[index];
   if (!w) return;
   if (!selectedCarId) { alert('Add or pick a car in your garage first.'); return; }
   btn.disabled = true;
@@ -425,7 +476,8 @@ async function addWheelbaseToParts(index, btn) {
       price_pence: w.price_pence,
       seller: 'Wheelbase Alloys',
       status: 'watching',
-      notes: 'From Wheelbase Alloys — ' + w.url + (w.detail ? ' · ' + w.detail : ''),
+      notes: 'From Wheelbase Alloys — ' + w.url + (w.detail ? ' · ' + w.detail : '') +
+        (source === 'fitment' && currentFitmentPcd ? ' · PCD ' + currentFitmentPcd : ''),
     });
     btn.textContent = 'Added ✓';
     await loadSelected();
@@ -439,10 +491,24 @@ async function addWheelbaseToParts(index, btn) {
 function showFinderResults(title, queries) {
   const query = queries[0] || '';
   const wheel = isWheelQuery(query);
-  $('#finder-results').innerHTML = `<h4>${esc(title)}</h4>` + queries.map((q) => `
+  // When a garage car is picked and the search is about wheels, show
+  // the PCD fitment section first — wheels Wheelbase has checked
+  // against that exact car's PCD — then the brand search below it.
+  // Fitment is for the car picked in the finder's car dropdown, if any;
+  // otherwise the garage's currently selected car.
+  let fitmentCarId = null;
+  if (wheel) {
+    const picked = ($('#finder-car-select').value || '').trim();
+    const pickedCar = picked ? cars.find((c) => [c.year, c.make, c.model].filter(Boolean).join(' ') === picked) : null;
+    fitmentCarId = pickedCar ? pickedCar.id : selectedCarId;
+  }
+  $('#finder-results').innerHTML = `<h4>${esc(title)}</h4>` +
+    (fitmentCarId ? '<div id="wheelbase-fitment-results"></div>' : '') +
+    queries.map((q) => `
     <p><strong>${esc(q)}</strong></p>` + finderLinks(q).map((l) =>
       `<a class="finder-link" href="${l.url}" target="_blank" rel="noopener"><strong>${esc(l.label)}</strong><br><span class="muted">${esc(l.note)}</span></a>`).join('')).join('') +
     (wheel ? '<div id="wheelbase-results"></div>' : '');
+  if (fitmentCarId) showWheelbaseFitment(fitmentCarId);
   if (wheel) showWheelbase(query);
 }
 function renderFinderChips() {

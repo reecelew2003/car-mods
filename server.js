@@ -471,6 +471,274 @@ app.get('/api/finder/wheelbase', requireAuth, asyncHandler(async (req, res) => {
   res.json(result);
 }));
 
+// ---- Wheelbase fitment by vehicle (PCD) ---------------------------------
+// How Wheelbase determines fitment (verified against the live site,
+// 1 Dec 2026): its fitment guide is a vehicle selector — make -> model
+// -> variant (year range, e.g. "2008 to 2017 (Mk7)") -> wheel size —
+// driven by its own JSON API, POST https://www.wheelbasealloys.com/API/bz:
+//   {c:"WheelSelector", m:"getModelsForManufacturer", Maker:{ID, ...}}
+//   {c:"WheelSelector", m:"getVariantsForModel", Model:{ID, ...}}
+//   {c:"WheelSelector", m:"getSizesForVariant", Variant:{ID, ...}}
+//   {c:"SelectorSearch", m:"getProducts", sizeId, variantId, ...}
+// getProducts returns only wheels Wheelbase has fitment-checked for
+// that exact vehicle variant + size (PCD, offset and bore included in
+// its checking). The PCD itself is not in that response — it comes from
+// Wheelbase's own fitment data embedded in a returned wheel's product
+// page: "fitment":{"pcd":"4x108","minOffset":30,"maxOffset":43,...}.
+// Verified live: a 2008-2017 Ford Fiesta (Mk7) gives PCD 4x108, offset
+// 30-43mm; a 2013-2019 Volkswagen Golf (Mk7) gives PCD 5x112, offset
+// 38-54mm. So this endpoint resolves the user's car to a Wheelbase
+// variant, fetches its fitment-checked wheels, and reads the PCD from
+// Wheelbase's own fitment data for one of those wheels. If any step
+// fails — make/model/variant not listed, no year on the car, Wheelbase
+// unreachable — the endpoint says so instead of guessing a PCD.
+// Results are cached in memory for 10 minutes per car + size.
+const WHEELBASE_FITMENT_GUIDE = 'https://www.wheelbasealloys.com/alloy-wheels/fitment-guide';
+const fitmentCache = new Map(); // "carId:size" -> { at, result }
+let wheelbaseMakesCache = null; // { at, makes }
+
+async function wbApi(payload, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(WHEELBASE_API, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Car Mods finder; +https://github.com/reecelew2003/car-mods)',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error('Wheelbase returned HTTP ' + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function getWheelbaseMakes() {
+  if (wheelbaseMakesCache && Date.now() - wheelbaseMakesCache.at < 24 * 3600 * 1000) {
+    return wheelbaseMakesCache.makes;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(WHEELBASE_FITMENT_GUIDE, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Car Mods finder)' },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error('Wheelbase fitment guide returned HTTP ' + res.status);
+    const html = await res.text();
+    const m = html.match(/var vM =(\[.*?\]);/s);
+    if (!m) throw new Error('Could not read the make list from Wheelbase');
+    const makes = JSON.parse(m[1]);
+    wheelbaseMakesCache = { at: Date.now(), makes };
+    return makes;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const MAKE_ALIASES = { vw: 'volkswagen', merc: 'mercedes-benz', mercedes: 'mercedes-benz' };
+
+function pickWheelbaseModel(models, carModel, trim) {
+  const carNorm = norm(carModel);
+  const carTokens = carNorm.split(' ');
+  const scored = models.map((m) => {
+    const mn = norm(m.Model);
+    let score = 0;
+    if (mn === carNorm) score = 100;
+    else if (mn === carTokens[0]) score = 80;
+    else if (carNorm.startsWith(mn + ' ')) score = 70;
+    else if (carNorm.includes(' ' + mn) || carNorm.endsWith(' ' + mn)) score = 60;
+    else if (mn.startsWith(carTokens[0] + ' ')) score = 50;
+    // A trim/model like "Fiesta ST" lives as its own Wheelbase model —
+    // prefer it when the car's model or trim says ST.
+    if (/\bst\b/.test(carNorm + ' ' + norm(trim)) && mn.endsWith(' st')) score += 25;
+    return { model: m, score };
+  }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
+  return scored.length ? scored[0].model : null;
+}
+
+function parseVariantYears(variantStr) {
+  const m = String(variantStr || '').match(/(\d{4})\s*to\s*(\d{4})/);
+  return m ? { start: Number(m[1]), end: Number(m[2]) } : null;
+}
+
+async function resolveWheelbaseVehicle(car) {
+  const makes = await getWheelbaseMakes();
+  const wanted = MAKE_ALIASES[norm(car.make)] || norm(car.make);
+  const maker = makes.find((m) => norm(m.Manufacturer) === wanted)
+    || makes.find((m) => norm(m.Manufacturer).startsWith(wanted) || wanted.startsWith(norm(m.Manufacturer)));
+  if (!maker) return { error: `Wheelbase doesn't list the make "${car.make}" in its fitment guide, so the PCD can't be determined from Wheelbase for this car. Use the Wheelbase fitment-guide link to check it there.` };
+  const { Models } = await wbApi({ Maker: maker, c: 'WheelSelector', m: 'getModelsForManufacturer' });
+  if (!Array.isArray(Models)) throw new Error('Wheelbase returned an unexpected response');
+  const model = pickWheelbaseModel(Models, car.model, car.trim);
+  if (!model) return { error: `Wheelbase doesn't list the model "${car.model}" for ${maker.Manufacturer} in its fitment guide, so the PCD can't be determined from Wheelbase for this car. Use the Wheelbase fitment-guide link to check it there.` };
+  if (!car.year) return { error: 'Add the year to this car first — Wheelbase picks the variant (and its PCD) by year range.' };
+  const { Variants } = await wbApi({ Model: model, c: 'WheelSelector', m: 'getVariantsForModel' });
+  if (!Array.isArray(Variants)) throw new Error('Wheelbase returned an unexpected response');
+  const variant = Variants.find((v) => {
+    const y = parseVariantYears(v.Variant);
+    return y && car.year >= y.start && car.year <= y.end;
+  });
+  if (!variant) return { error: `Wheelbase doesn't list a variant of the ${maker.Manufacturer} ${model.Model} covering ${car.year}, so the PCD can't be determined from Wheelbase for this car. Use the Wheelbase fitment-guide link to check it there.` };
+  const { Sizes } = await wbApi({ Variant: variant, c: 'WheelSelector', m: 'getSizesForVariant' });
+  return { maker, model, variant, sizes: Array.isArray(Sizes) ? Sizes : [] };
+}
+
+function mapFitmentProduct(p) {
+  const price = p.PriceIncVat != null ? Number(p.PriceIncVat) : null;
+  const name = p.Name || [p.brand && p.brand.name, p.attributes && p.attributes.wheelModel].filter(Boolean).join(' ');
+  if (!name || !p.Permalink) return null;
+  const detail = [p.attributes && p.attributes.wheelModel, p.attributes && p.attributes.wheelColour].filter(Boolean).join(' · ');
+  return {
+    name,
+    detail,
+    brand: (p.brand && p.brand.name) || '',
+    model: (p.attributes && p.attributes.wheelModel) || '',
+    colour: (p.attributes && p.attributes.wheelColour) || '',
+    size_inch: null,
+    price_pence: price != null && Number.isFinite(price) ? Math.round(price * 100) : null,
+    price_label: price != null && Number.isFinite(price) ? '£' + price.toFixed(2).replace(/\.00$/, '') + ' · set of 4' : null,
+    url: `${WHEELBASE_BASE}/alloy-wheels/${p.Permalink}`,
+    image_url: null, // getProducts only gives an image filename, not a URL — never guess one.
+    seller: 'Wheelbase Alloys',
+  };
+}
+
+// Reads the PCD (and offset range) from Wheelbase's own fitment data
+// embedded in a wheel's product page. Tries up to 3 listings; returns
+// null when the data cannot be read — the caller then shows the
+// fitment-checked wheels without stating a PCD.
+async function readPcdFromProductPage(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Car Mods finder)' },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const m = html.match(/"fitment":\{"id":\d+,"width":[\d.]+,"diameter":[\d.]+,"pcd":"([^"]+)","minOffset":(\d+),"maxOffset":(\d+)/);
+    if (!m) return null;
+    return { pcd: m[1], offset_min: Number(m[2]), offset_max: Number(m[3]) };
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+app.get('/api/finder/wheelbase-fitment', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const carId = Number(req.query.carId);
+  if (!carId) return res.status(400).json({ error: 'Pick a car from your garage first.' });
+  const car = await ownCar(req.user.id, carId);
+  if (!car) return res.status(404).json({ error: 'car not found' });
+  const wantedSize = req.query.size ? Number(req.query.size) : null;
+  const cacheKey = carId + ':' + (wantedSize || 'auto');
+  const cached = fitmentCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+    return res.json({ ...cached.result, cached: true });
+  }
+  let resolved;
+  try {
+    resolved = await resolveWheelbaseVehicle(car);
+  } catch (e) {
+    console.error('Wheelbase fitment lookup failed:', e.message);
+    const result = {
+      car, vehicle: null, pcd: null, offset_min: null, offset_max: null,
+      sizes: [], size_inch: null, listings: [], total: 0,
+      wheelbase_url: WHEELBASE_FITMENT_GUIDE, fitment_url: WHEELBASE_FITMENT_GUIDE,
+      error: 'Wheelbase could not be reached just now — use the Wheelbase fitment-guide link instead.',
+    };
+    fitmentCache.set(cacheKey, { at: Date.now(), result });
+    return res.json(result);
+  }
+  if (resolved.error) {
+    const result = {
+      car, vehicle: null, pcd: null, offset_min: null, offset_max: null,
+      sizes: [], size_inch: null, listings: [], total: 0,
+      wheelbase_url: WHEELBASE_FITMENT_GUIDE, fitment_url: WHEELBASE_FITMENT_GUIDE,
+      message: resolved.error,
+    };
+    fitmentCache.set(cacheKey, { at: Date.now(), result });
+    return res.json(result);
+  }
+  const { maker, model, variant, sizes } = resolved;
+  const sizeNums = sizes.map((s) => ({ id: s.ID, inch: parseInt(String(s.Size).replace(/[^0-9]/g, ''), 10), rewrite: s.Rewrite }));
+  let chosen = null;
+  if (wantedSize) chosen = sizeNums.find((s) => s.inch === wantedSize) || null;
+  if (!chosen) chosen = sizeNums.find((s) => s.inch === 17) || sizeNums[Math.floor(sizeNums.length / 2)] || null;
+  if (!chosen) {
+    return res.json({
+      car, vehicle: { make: maker.Manufacturer, model: model.Model, variant: variant.Variant, year: car.year },
+      pcd: null, offset_min: null, offset_max: null, sizes: sizeNums, size_inch: null,
+      listings: [], total: 0,
+      wheelbase_url: `${WHEELBASE_BASE}/alloy-wheels/${maker.Rewrite}/${model.Rewrite}/${variant.Rewrite}`,
+      fitment_url: WHEELBASE_FITMENT_GUIDE,
+      message: 'Wheelbase lists this vehicle but no wheel sizes for it, so no fitment-checked wheels could be shown.',
+    });
+  }
+  let products = [];
+  let total = 0;
+  try {
+    const data = await wbApi({ c: 'SelectorSearch', m: 'getProducts', sizeId: chosen.id, variantId: variant.ID, displayIncompleteProducts: false, isSwamperSession: 0 });
+    products = Array.isArray(data.products) ? data.products : [];
+    total = data.productCount || products.length;
+  } catch (e) {
+    console.error('Wheelbase fitment products failed:', e.message);
+    return res.json({
+      car, vehicle: { make: maker.Manufacturer, model: model.Model, variant: variant.Variant, year: car.year },
+      pcd: null, offset_min: null, offset_max: null, sizes: sizeNums, size_inch: chosen.inch,
+      listings: [], total: 0,
+      wheelbase_url: `${WHEELBASE_BASE}/alloy-wheels/${maker.Rewrite}/${model.Rewrite}/${variant.Rewrite}/${chosen.rewrite}`,
+      fitment_url: WHEELBASE_FITMENT_GUIDE,
+      error: 'Wheelbase could not be reached just now — use the Wheelbase fitment-guide link instead.',
+    });
+  }
+  const seen = new Set();
+  const listings = [];
+  for (const p of products) {
+    const item = mapFitmentProduct(p);
+    if (!item || seen.has(item.url)) continue;
+    seen.add(item.url);
+    item.size_inch = chosen.inch;
+    listings.push(item);
+    if (listings.length >= 12) break;
+  }
+  // PCD from Wheelbase's own fitment data on one of these wheels.
+  let pcdInfo = null;
+  for (const item of listings.slice(0, 3)) {
+    pcdInfo = await readPcdFromProductPage(item.url);
+    if (pcdInfo) break;
+  }
+  const result = {
+    car,
+    vehicle: { make: maker.Manufacturer, model: model.Model, variant: variant.Variant, year: car.year },
+    pcd: pcdInfo ? pcdInfo.pcd : null,
+    offset_min: pcdInfo ? pcdInfo.offset_min : null,
+    offset_max: pcdInfo ? pcdInfo.offset_max : null,
+    sizes: sizeNums,
+    size_inch: chosen.inch,
+    listings,
+    total,
+    wheelbase_url: `${WHEELBASE_BASE}/alloy-wheels/${maker.Rewrite}/${model.Rewrite}/${variant.Rewrite}/${chosen.rewrite}`,
+    fitment_url: WHEELBASE_FITMENT_GUIDE,
+    message: pcdInfo ? null
+      : (listings.length
+        ? 'These wheels are fitment-checked by Wheelbase for this vehicle, but the PCD could not be read from Wheelbase just now — confirm it on the Wheelbase product page before ordering.'
+        : 'Wheelbase lists this vehicle but returned no wheels in this size — try another size, or check the Wheelbase fitment guide.'),
+  };
+  fitmentCache.set(cacheKey, { at: Date.now(), result });
+  if (fitmentCache.size > 50) fitmentCache.delete(fitmentCache.keys().next().value);
+  res.json(result);
+}));
+
 // ---- Registration lookup (DVLA Vehicle Enquiry Service) -----------------
 // Official UK source: POST https://driver-vehicle-licensing.api.gov.uk/
 // vehicle-enquiry/v1/vehicles with header x-api-key, body

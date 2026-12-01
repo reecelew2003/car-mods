@@ -57,6 +57,32 @@ Car Mods app, rebuilt as standalone deployable code.
   Results are cached server-side for 10 minutes per query.
   Non-wheel searches (e.g. coilovers) do not show Wheelbase
   listings or links.
+- **Wheelbase fitment by vehicle — PCD from your car's data.**
+  In the Parts finder, pick a car from your garage and search for
+  wheels (or tap the "wheels" category chip): the app first shows a
+  **"Wheels that fit \<your car\>"** section, with the car's PCD
+  (e.g. `PCD 4x108 · offset 30–43mm`) and only wheels Wheelbase has
+  fitment-checked for that exact vehicle, each with an **Add to
+  parts** button (the PCD is saved in the part's notes). It works by
+  resolving your car through Wheelbase's own fitment guide —
+  make → model → variant (year range) → wheel size — using
+  Wheelbase's JSON API
+  (`POST https://www.wheelbasealloys.com/API/bz`,
+  `WheelSelector getModelsForManufacturer / getVariantsForModel /
+  getSizesForVariant`, then `SelectorSearch getProducts` with the
+  variant + size), and reading the PCD from Wheelbase's own fitment
+  data embedded in a returned wheel's product page
+  (`"fitment":{"pcd":"4x108","minOffset":30,"maxOffset":43,...}`).
+  Verified live: a 2014 Ford Fiesta (2008–2017 Mk7) gives PCD
+  **4x108**, offset 30–43mm (307 wheels in 17"); a 2019 Volkswagen
+  Golf GTI (2013–2020 Mk7) gives PCD **5x112**, offset 38–54mm
+  (713 wheels in 17"). Size chips let you switch wheel size
+  (17" by default when available). If the make, model or variant
+  isn't listed by Wheelbase, the car has no year, or Wheelbase can't
+  be reached, the finder says so instead of guessing a PCD — and
+  the brand-keyword Wheelbase search below it still works as a
+  fallback. The endpoint is `GET /api/finder/wheelbase-fitment?carId=<id>&size=<inch>`
+  (signed in only, your own car only; results cached 10 minutes).
 - **Registration lookup — find a car by its plate.** In Add Car,
   type a UK registration and tap **Look up**. The app asks the DVLA
   Vehicle Enquiry Service (the official source) and fills in the
@@ -162,7 +188,9 @@ vehicle, and it never scrapes a reg-check website.
   browse by car with category chips (coilovers, exhaust, brakes, wheels,
   induction kit, intercooler, remap, lowering springs, body kit).
   Wheel searches also link to Wheelbase Alloys (site search + fitment
-  guide) — see "Parts finder" under Sign-in and privacy above.
+  guide), and — when a garage car is picked — show wheels Wheelbase
+  has fitment-checked for that car, with its PCD — see "Parts finder"
+  under Sign-in and privacy above.
 
 ## Tech stack
 
@@ -186,6 +214,9 @@ vehicle, and it never scrapes a reg-check website.
   `GET /api/admin/stats` (admin only — 403 for everyone else),
   `GET /api/finder/wheelbase?q=<query>` (signed in only — live
   Wheelbase Alloys listings for wheel searches, see above),
+  `GET /api/finder/wheelbase-fitment?carId=<id>&size=<inch>`
+  (signed in only — Wheelbase wheels fitment-checked for one of
+  your cars, with its PCD from Wheelbase's fitment data, see above),
   `GET /api/lookup/reg?reg=<reg>` (signed in only — DVLA
   registration lookup, needs `DVLA_API_KEY`; see "Registration
   lookup" above),
@@ -299,6 +330,16 @@ You need a Railway account and a GitHub account.
   Alloys for wheel searches, where real listings are fetched live
   from Wheelbase (see above) — if Wheelbase blocks the fetch or
   changes its API, those listings fall back to a link.
+- **PCD fitment needs Wheelbase to list the car, and a year on it.**
+  The fitment section only works when Wheelbase's fitment guide
+  lists the car's make, model and a variant covering its year — an
+  unlisted or very new car, or a car with no year, gets an honest
+  "can't be determined" message instead of a PCD. The PCD is read
+  from Wheelbase's own fitment data, so if Wheelbase changes its
+  product pages the PCD line may be missing while the
+  fitment-checked wheels still show. PCD is a fitment check, not a
+  guarantee — always confirm offset, bore and tyre size on the
+  Wheelbase product page before ordering.
 - **No backups configured.** Railway Postgres can be backed up from the
   dashboard; set that up if the data matters to you.
 - **Single database, single region.** Fine for a small app; not
