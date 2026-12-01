@@ -273,7 +273,8 @@ vehicle, and it never scrapes a reg-check website.
   it in the admin panel — see "Feedback" above.
 - **Garage:** add multiple cars (make, model, year, trim/spec, engine type,
   turbo / induction, power (PS), registration, colour, notes), switch between them, edit and delete.
-  Make, model, year, engine type and turbo / induction are dropdowns: pick a common make,
+  Make, model, year, engine type and turbo / induction are dropdowns: pick one of 48 makes
+  (392 models in total, covering the UK/European market from Abarth to Volvo),
   then a model for that make, then a year (1990 to the current year),
   an engine type (size + fuel, e.g. "1.6 Petrol", or "Electric") and
   a turbo / induction option (Naturally aspirated, Turbo, Twin-turbo,
