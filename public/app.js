@@ -102,6 +102,7 @@ function showAuth() {
   $('#share-view').classList.add('hidden');
   $('#admin-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
+  closeUserMenu();
   $('#auth-view').classList.remove('hidden');
   setAuthMode(authMode);
 }
@@ -122,9 +123,43 @@ function showApp(user) {
   $('#app-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   $('#user-email').textContent = user.email;
+  $('#user-menu-label').textContent = user.email;
+  closeUserMenu();
   // The Admin link only appears for admins — everyone else never sees it.
   $('#admin-link').classList.toggle('hidden', !user.is_admin);
 }
+
+// ---- Top-bar account hideaway menu --------------------------------------
+// The top bar shows only a small account button (signed-in email). The
+// full email, Admin link (admins only) and Log out live inside a
+// dropdown that opens on tap and closes on tap-away, Escape, or when
+// an item inside it is chosen.
+function closeUserMenu() {
+  const menu = $('#user-menu');
+  const btn = $('#user-menu-btn');
+  if (menu) menu.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+function toggleUserMenu() {
+  const menu = $('#user-menu');
+  const btn = $('#user-menu-btn');
+  if (!menu || !btn) return;
+  const opening = menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !opening);
+  btn.setAttribute('aria-expanded', String(opening));
+}
+$('#user-menu-btn').onclick = (e) => {
+  e.stopPropagation();
+  toggleUserMenu();
+};
+document.addEventListener('click', (e) => {
+  const wrap = document.querySelector('.user-menu-wrap');
+  if (wrap && !wrap.contains(e.target)) closeUserMenu();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeUserMenu();
+});
+$('#admin-link').addEventListener('click', closeUserMenu);
 
 $('#auth-toggle').onclick = (e) => {
   e.preventDefault();
@@ -795,6 +830,8 @@ $('#finder-by-part').onclick = () => {
       currentUser = user;
       $('#user-bar').classList.remove('hidden');
       $('#user-email').textContent = user.email;
+      $('#user-menu-label').textContent = user.email;
+      closeUserMenu();
       $('#admin-link').classList.toggle('hidden', !user.is_admin);
       loadAdmin();
     } catch (e) {

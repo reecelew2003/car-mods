@@ -14,9 +14,18 @@
       <p class="tagline">Track parts &amp; plans for any car — your garage is private to you.</p>
     </div>
     <div id="user-bar" class="hidden">
-      <span id="user-email" class="muted"></span>
-      <a id="admin-link" class="btn hidden" href="/admin">Admin</a>
-      <button id="logout-btn" class="btn">Log out</button>
+      <div class="user-menu-wrap">
+        <button id="user-menu-btn" class="btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="user-menu">
+          <span class="user-avatar" aria-hidden="true">👤</span>
+          <span id="user-menu-label">Account</span>
+          <span class="user-menu-chevron" aria-hidden="true">▾</span>
+        </button>
+        <div id="user-menu" class="user-menu hidden" role="menu">
+          <span id="user-email" class="user-menu-email"></span>
+          <a id="admin-link" class="btn hidden" href="/admin" role="menuitem">Admin</a>
+          <button id="logout-btn" class="btn danger" type="button" role="menuitem">Log out</button>
+        </div>
+      </div>
     </div>
   </div>
 </header>
