@@ -83,6 +83,15 @@ Car Mods app, rebuilt as standalone deployable code.
   the brand-keyword Wheelbase search below it still works as a
   fallback. The endpoint is `GET /api/finder/wheelbase-fitment?carId=<id>&size=<inch>`
   (signed in only, your own car only; results cached 10 minutes).
+- **Similar cars for sale — eBay, Facebook Marketplace, AutoTrader.**
+  On each car there is a **Similar cars** tab. It builds a search on
+  each site from that car's own specs — make + model + trim where
+  known, year ± 2 years where the year is known — and shows them as
+  labelled links, opening in a new tab. Prices, mileage, location and
+  condition are on the seller's own page; nothing here is a quoted
+  listing. eBay, Facebook Marketplace and AutoTrader have no open
+  public listings API, so no listings are fetched or shown in the app
+  — see "Similar cars for sale" below.
 - **Registration lookup — find a car by its plate.** In Add Car,
   type a UK registration and tap **Look up**. The app asks the DVLA
   Vehicle Enquiry Service (the official source) and fills in the
@@ -127,6 +136,33 @@ Car Mods app, rebuilt as standalone deployable code.
   email = '...';`). There is no admin UI for managing users.
 - **Months are calendar months in the database server's timezone**
   (UTC on Railway), so "this month" flips over at midnight UTC.
+
+## Similar cars for sale
+
+On a car's page, the **Similar cars** tab finds cars like it for sale.
+It uses the car's own specs — make, model, trim and year — and builds
+a search on each of three sites:
+
+- **eBay UK** — `https://www.ebay.co.uk/sch/6001/i.html?_nkw=<make model trim>`
+  (category 6001 = Cars). eBay's bot protection returns a 403 to plain
+  curl requests, but the link works in a real browser.
+- **Facebook Marketplace** —
+  `https://www.facebook.com/marketplace/search/?query=<make model trim>`.
+  You need to be signed in to Facebook to browse Marketplace.
+- **AutoTrader** —
+  `https://www.autotrader.co.uk/car-search?make=<Make>&model=<Model>&year-from=<year-2>&year-to=<year+2>`.
+  The year range is ± 2 years around the car's year when the year is
+  known; if the car has no year, no year range is sent. Use
+  AutoTrader's own filters (price, mileage, postcode) to narrow it.
+
+**What it is:** labelled link-outs to real searches, built from the
+car's specs. **What it is not:** live listings in the app. eBay,
+Facebook Marketplace and AutoTrader have no open public listings API,
+so the app does not fetch, show, or quote any individual car, price,
+mileage or location — those all live on the seller's own page. No
+listings are ever invented. The endpoint is
+`GET /api/similar-cars?carId=<id>` (signed in only, your own car only;
+a car with no make/model returns a message saying to add those first).
 
 ## Registration lookup
 
@@ -175,6 +211,11 @@ vehicle, and it never scrapes a reg-check website.
   by-car picker is a dropdown of your garage cars too.
 - **Spec plate per car:** live totals — spent so far, parts fitted, planned
   estimate, next mod up.
+- **Similar cars for sale:** a tab on each car that links out to
+  eBay, Facebook Marketplace and AutoTrader searches for cars with
+  similar specs (same make/model, similar year, similar trim) — see
+  "Similar cars for sale" above. Link-outs only; no listings are
+  fetched or invented.
 - **Parts tracker per car:** name, category, price, seller, order ref,
   tracking ref, dates, notes. Status stepper
   Watching → Wanted → Ordered → Delivered → Fitted; moving to Ordered /
@@ -220,6 +261,9 @@ vehicle, and it never scrapes a reg-check website.
   `GET /api/lookup/reg?reg=<reg>` (signed in only — DVLA
   registration lookup, needs `DVLA_API_KEY`; see "Registration
   lookup" above),
+  `GET /api/similar-cars?carId=<id>` (signed in only — builds eBay /
+  Facebook Marketplace / AutoTrader searches for cars similar to
+  one of your cars; link-outs only, see "Similar cars for sale"),
   `GET/POST /api/cars/:carId/parts`, `PATCH/DELETE /api/parts/:id`,
   `GET/POST /api/cars/:carId/plans`, `PATCH/DELETE /api/plans/:id`,
   `GET /api/health`. Every owner endpoint returns 401 when signed out.
@@ -325,6 +369,12 @@ You need a Railway account and a GitHub account.
   needed. Even with a key, DVLA returns make, year, colour, fuel,
   engine size, tax and MOT details — not the model or trim — so
   those always need picking by hand. See "Registration lookup".
+- **Similar cars are link-outs, not live listings.** eBay, Facebook
+  Marketplace and AutoTrader have no open public listings API, so the
+  Similar cars tab shows search links built from the car's specs
+  (make/model/trim, year ± 2 years) instead of listings in the app.
+  Facebook Marketplace also needs a signed-in Facebook account to
+  browse. If a car has no make/model, the tab says to add those first.
 - **Parts finder is mostly links, not live listings.** It links out to
   eBay UK / Google Shopping searches. The exception is Wheelbase
   Alloys for wheel searches, where real listings are fetched live

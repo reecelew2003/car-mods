@@ -739,6 +739,88 @@ app.get('/api/finder/wheelbase-fitment', dbRequired, requireAuth, asyncHandler(a
   res.json(result);
 }));
 
+// ---- Similar cars for sale (eBay, Facebook Marketplace, AutoTrader) ----
+// eBay, Facebook Marketplace and AutoTrader have no open public
+// listings API for this, so this endpoint does NOT fetch or show
+// listings — it builds real search URLs for each site from the car's
+// own specs (make + model + trim where known, year ± 2 years where
+// the year is known) and the frontend shows them as labelled
+// link-outs, opening in a new tab. Prices, locations and individual
+// cars come from the seller's own page; nothing here is a quoted
+// listing and nothing is ever invented.
+//
+// URL patterns (verified 1 Dec 2026):
+//   eBay UK cars: https://www.ebay.co.uk/sch/6001/i.html?_nkw=<query>
+//     (category 6001 = Cars; a plain curl gets a 403 from eBay's bot
+//     protection, but the link works in a real browser.)
+//   Facebook Marketplace: https://www.facebook.com/marketplace/search/?query=<query>
+//     (Facebook redirects anonymous requests to log in — the link
+//     works for a signed-in Facebook user.)
+//   AutoTrader: https://www.autotrader.co.uk/car-search?make=<Make>&model=<Model>
+//     &year-from=<y>&year-to=<y> (verified: returns 200 for a real
+//     make/model/year range; AutoTrader matches make/model
+//     case-insensitively and ignores a model it does not recognise.)
+app.get('/api/similar-cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const carId = parseInt(req.query.carId, 10);
+  if (!carId) return res.status(400).json({ error: 'Pick a car first.' });
+  const car = await ownCar(req.user.id, carId);
+  if (!car) return res.status(404).json({ error: 'Car not found.' });
+
+  const make = (car.make || '').trim();
+  const model = (car.model || '').trim();
+  const trim = (car.trim || '').trim();
+  const year = car.year ? Number(car.year) : null;
+  if (!make || !model) {
+    return res.json({
+      car: { id: car.id, make, model, trim, year },
+      query: null,
+      links: [],
+      message: 'Add a make and model to this car first — similar-car searches need at least those two.',
+    });
+  }
+
+  // Search text: make + model + trim, e.g. "Volkswagen Golf GTI".
+  const queryParts = [make, model, trim].filter(Boolean);
+  const query = queryParts.join(' ');
+  // Year window: ±2 years around the car's year, when known.
+  const yearFrom = year ? Math.max(1900, year - 2) : null;
+  const yearTo = year ? year + 2 : null;
+  const yearLabel = year ? `${yearFrom}–${yearTo}` : null;
+
+  const links = [
+    {
+      site: 'eBay',
+      label: 'eBay UK — Cars',
+      url: 'https://www.ebay.co.uk/sch/6001/i.html?_nkw=' + encodeURIComponent(query),
+      note: `Cars for sale on eBay UK matching "${query}"${yearLabel ? `, around ${yearLabel}` : ''}. Prices and locations are on eBay.`,
+    },
+    {
+      site: 'Facebook Marketplace',
+      label: 'Facebook Marketplace',
+      url: 'https://www.facebook.com/marketplace/search/?query=' + encodeURIComponent(query),
+      note: `Marketplace listings matching "${query}"${yearLabel ? `, around ${yearLabel}` : ''}. You need to be signed in to Facebook to browse them.`,
+    },
+    {
+      site: 'AutoTrader',
+      label: 'AutoTrader',
+      url: 'https://www.autotrader.co.uk/car-search?make=' + encodeURIComponent(make) +
+        '&model=' + encodeURIComponent(model) +
+        (yearFrom ? `&year-from=${yearFrom}` : '') +
+        (yearTo ? `&year-to=${yearTo}` : ''),
+      note: `AutoTrader cars — ${make} ${model}${trim ? ' ' + trim : ''}${yearLabel ? `, ${yearFrom} to ${yearTo}` : ''}. Narrow it by price, mileage and postcode on AutoTrader.`,
+    },
+  ];
+
+  res.json({
+    car: { id: car.id, make, model, trim, year },
+    query,
+    year_from: yearFrom,
+    year_to: yearTo,
+    links,
+    message: null,
+  });
+}));
+
 // ---- Registration lookup (DVLA Vehicle Enquiry Service) -----------------
 // Official UK source: POST https://driver-vehicle-licensing.api.gov.uk/
 // vehicle-enquiry/v1/vehicles with header x-api-key, body

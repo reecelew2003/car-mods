@@ -214,6 +214,34 @@ async function loadSelected() {
   renderParts();
   renderPlans();
   renderFinderChips();
+  renderSimilarCars();
+}
+
+// ---- Similar cars for sale ------------------------------------------------
+// eBay, Facebook Marketplace and AutoTrader have no open listings API,
+// so this section shows labelled search links built from this car's
+// specs (make + model + trim, year ± 2 years) — never invented
+// listings, prices or locations. The server builds the URLs.
+async function renderSimilarCars() {
+  const box = $('#similar-results');
+  if (!box) return;
+  const car = cars.find((c) => c.id === selectedCarId);
+  if (!car) { box.innerHTML = '<p class="muted">Pick a car first.</p>'; return; }
+  box.innerHTML = '<p class="muted">Finding similar cars…</p>';
+  try {
+    const data = await api(`/api/similar-cars?carId=${selectedCarId}`);
+    const carLabel = [data.car.year, data.car.make, data.car.model, data.car.trim].filter(Boolean).join(' ');
+    if (!data.links.length) {
+      box.innerHTML = `<p class="muted">${esc(data.message || 'Similar-car searches need a make and model on this car.')}</p>`;
+      return;
+    }
+    box.innerHTML = `<p><strong>Similar to: ${esc(carLabel)}</strong>${data.year_from ? ` · years ${data.year_from}–${data.year_to}` : ''}</p>` +
+      data.links.map((l) =>
+        `<a class="finder-link" href="${esc(l.url)}" target="_blank" rel="noopener"><strong>${esc(l.label)}</strong><br><span class="muted">${esc(l.note)}</span></a>`).join('') +
+      `<p class="muted">Tip: open each site and use its own filters — price, mileage, distance and postcode — to narrow it down. Facebook Marketplace needs you to be signed in to Facebook.</p>`;
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Similar cars could not be loaded just now (${esc(e.message)}).</p>`;
+  }
 }
 
 // ---- Sharing (owner) ------------------------------------------------------
