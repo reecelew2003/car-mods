@@ -331,6 +331,29 @@ input:focus, select:focus, textarea:focus {
   background:var(--grad); color:#fff; font-weight:700; border-color:transparent;
   box-shadow:0 6px 18px rgba(255,122,24,.35);
 }
+/* Grouped Community menu: small muted headings ("People", "Discover",
+   "Groups") over the tab row and the link lists below it, so the
+   seven destinations read as three short groups instead of one
+   cramped row of tabs. Link rows are one style, tab buttons another. */
+.community-section-label {
+  margin:12px 0 6px; font-size:11px; font-weight:700; letter-spacing:.09em;
+  text-transform:uppercase; color:var(--muted);
+}
+.community-section-label:first-child { margin-top:0; }
+.community-links { display:flex; flex-direction:column; gap:6px; }
+.community-link {
+  display:flex; align-items:center; gap:10px; padding:10px 12px;
+  background:var(--card); color:var(--text); border:1px solid var(--border);
+  border-radius:12px; text-decoration:none; font-size:14px; font-weight:600;
+}
+.community-link:hover { border-color:var(--violet); }
+.community-link-icon { flex:none; font-size:16px; }
+.community-link-text { flex:1; min-width:0; }
+.community-link-sub {
+  display:block; font-size:12px; font-weight:400; color:var(--muted);
+  overflow-wrap:anywhere;
+}
+.community-link-arrow { flex:none; font-size:18px; color:var(--muted); }
 @media (max-width:640px) {
   /* The Community button is not near the viewport's right edge on a
      narrow screen, so a panel right-anchored to the button spills off
@@ -403,13 +426,6 @@ input:focus, select:focus, textarea:focus {
 /* "Keep me logged in" row on the sign-in form — a proper tap target
    on iPhone, with the checkbox sized for a finger, not the text
    inputs' padding. */
-/* "Car groups" tab button in the Community dropdown's tab row,
-   directly under Suggested builds — an anchor to the separate
-   /groups page, styled like the other tabs (not another pane). */
-a.community-tab {
-  display:flex; align-items:center; justify-content:center; text-align:center;
-  text-decoration:none;
-}
 /* Car groups page (/groups): group cards reuse the .part style;
    the create form stacks to one column on mobile like other forms. */
 #groups-view h3 { margin-top:18px; }

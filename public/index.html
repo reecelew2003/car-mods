@@ -23,13 +23,10 @@
           <span class="user-menu-chevron" aria-hidden="true">▾</span>
         </button>
         <div id="community-menu" class="community-menu hidden" role="menu">
-          <nav class="community-tabs" aria-label="Community">
+          <p class="community-section-label">People</p>
+          <nav class="community-tabs" aria-label="People">
             <button data-community-tab="following" class="community-tab active" type="button">Following</button>
             <button data-community-tab="suggested" class="community-tab" type="button">Suggested builds</button>
-            <a class="community-tab community-groups-tab" href="/feed" role="menuitem">📰 Feed</a>
-            <a class="community-tab community-groups-tab" href="/groups" role="menuitem">Car groups</a>
-            <a class="community-tab community-groups-tab" href="/map" role="menuitem">📍 Photo map</a>
-            <a class="community-tab community-groups-tab" href="/gallery" role="menuitem">🖼️ Gallery</a>
             <button data-community-tab="lookup" class="community-tab" type="button">Find a user</button>
           </nav>
           <div id="community-pane-following">
@@ -50,6 +47,16 @@
             <div id="user-lookup-results"></div>
             <div id="user-profile"></div>
           </div>
+          <p class="community-section-label">Discover</p>
+          <nav class="community-links" aria-label="Discover">
+            <a class="community-link" href="/feed" role="menuitem"><span class="community-link-icon" aria-hidden="true">📰</span><span class="community-link-text">Feed<span class="community-link-sub">What’s new on builds you follow</span></span><span class="community-link-arrow" aria-hidden="true">›</span></a>
+            <a class="community-link" href="/gallery" role="menuitem"><span class="community-link-icon" aria-hidden="true">🖼️</span><span class="community-link-text">Gallery<span class="community-link-sub">Photos people have shared</span></span><span class="community-link-arrow" aria-hidden="true">›</span></a>
+            <a class="community-link" href="/map" role="menuitem"><span class="community-link-icon" aria-hidden="true">📍</span><span class="community-link-text">Photo map<span class="community-link-sub">Photos pinned where they were taken</span></span><span class="community-link-arrow" aria-hidden="true">›</span></a>
+          </nav>
+          <p class="community-section-label">Groups</p>
+          <nav class="community-links" aria-label="Groups">
+            <a class="community-link" href="/groups" role="menuitem"><span class="community-link-icon" aria-hidden="true">👥</span><span class="community-link-text">Car groups<span class="community-link-sub">Join groups and see members’ shared builds</span></span><span class="community-link-arrow" aria-hidden="true">›</span></a>
+          </nav>
         </div>
       </div>
       <div class="user-menu-wrap">

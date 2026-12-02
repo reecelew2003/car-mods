@@ -104,9 +104,9 @@ Car Mods app, rebuilt as standalone deployable code.
   emails, user IDs, private cars, maintenance, or order / tracking
   refs.
 - **Car groups.** Signed-in users can join car groups on a separate
-  **Car groups** page — open it from the **Car groups** tab button
-  in the **Community** dropdown in the top bar, directly under
-  **Suggested builds**, or go to `/groups`. The page lists every group with its member count and
+  **Car groups** page — open it from the **Car groups** link row
+  under the **Groups** heading in the **Community** dropdown in the top bar,
+  or go to `/groups`. The page lists every group with its member count and
   how many shared builds its members have, and anyone can create a
   group (name 3–50 characters, description optional, up to 500
   characters — the creator joins automatically; creation is limited

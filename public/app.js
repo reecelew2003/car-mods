@@ -831,16 +831,16 @@ document.addEventListener('keydown', (e) => {
 });
 $('#admin-link').addEventListener('click', closeUserMenu);
 
-// ---- Top-bar Community dropdown (Following + Suggested builds + Find a user) ---------------
+// ---- Top-bar Community dropdown (People tabs + Discover/Groups links) ----
 // Same hideaway pattern as the account menu: a "Community" button in
-// the top bar opens a dropdown with three panes — Following (the list
-// from GET /api/following), Suggested builds (other users' shared
-// builds, from GET /api/suggested-builds) and Find a user (the
-// username lookup) — plus "Car groups", "Feed", "Photo map" and
-// "Gallery" tab buttons that navigate to the separate /groups,
-// /feed, /map and /gallery pages (they are links, not panes, so
-// they have no data-community-tab and are not bound to
-// showCommunityTab below).
+// the top bar opens a dropdown. "People" is a tab row with three
+// panes — Following (the list from GET /api/following), Suggested
+// builds (other users' shared builds, from GET /api/suggested-builds)
+// and Find a user (the username lookup). Below the panes, grouped
+// link rows under "Discover" (Feed, Gallery, Photo map) and "Groups"
+// (Car groups) navigate to the separate /feed, /gallery, /map and
+// /groups pages (they are links, not panes, so they have no
+// data-community-tab and are not bound to showCommunityTab below).
 // It closes on tap-away or Escape, and when an "Open build" link is
 // chosen (it opens in a new tab). Follow/unfollow and profile views
 // stay inside the dropdown, so they do not close it.
@@ -1428,8 +1428,8 @@ async function loadFeed() {
 
 // ---- Car groups (/groups, a separate page) ------------------------------
 // Groups are a separate page, not another Community dropdown tab:
-// the Community dropdown has a "Car groups" tab button, directly
-// under Suggested builds in the tab row, that navigates to /groups. The page lists every group (member count, shared-build
+// the Community dropdown has a "Car groups" link row under the
+// "Groups" heading that navigates to /groups. The page lists every group (member count, shared-build
 // count, whether you are a member), lets you create a group — the
 // creator joins automatically — and lets you open a group to see its
 // members as @usernames only (never emails) and the shared builds of
