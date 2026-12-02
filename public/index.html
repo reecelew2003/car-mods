@@ -166,6 +166,22 @@
       <p id="group-detail-status" class="muted"></p>
       <h3>Members</h3>
       <div id="group-members"></div>
+      <h3>Meets</h3>
+      <p class="muted">Meet announcements from the group admin — the person who created the group. Anyone signed in can see them; only the admin can post, edit or delete one.</p>
+      <form id="post-meet-form" class="form-grid hidden">
+        <input id="meet-title-input" name="title" placeholder="Meet title, e.g. Fiesta ST Sunday meet" maxlength="100" required autocomplete="off" class="span2">
+        <label>When
+          <input id="meet-when-input" name="meet_at" type="datetime-local" required>
+        </label>
+        <input id="meet-location-input" name="location" placeholder="Location, e.g. Swindon Designer Outlet car park" maxlength="200" required autocomplete="off">
+        <textarea id="meet-desc-input" name="description" placeholder="Details (optional) — what’s happening, what to bring…" maxlength="1000" rows="3" class="span2"></textarea>
+        <div class="row span2">
+          <button class="btn primary" type="submit" id="post-meet-btn">Post meet</button>
+          <button class="btn hidden" type="button" id="cancel-meet-edit-btn">Cancel edit</button>
+        </div>
+      </form>
+      <p id="meet-status" class="muted"></p>
+      <div id="group-meets"></div>
       <h3>Shared builds in this group</h3>
       <div id="group-builds"></div>
     </div>

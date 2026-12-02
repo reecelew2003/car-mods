@@ -295,6 +295,18 @@ async function initDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_group_members_group_id ON group_members(group_id);
     CREATE INDEX IF NOT EXISTS idx_group_members_user_id ON group_members(user_id);
+    CREATE TABLE IF NOT EXISTS group_meets (
+      id SERIAL PRIMARY KEY,
+      group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      meet_at TIMESTAMPTZ NOT NULL,
+      location TEXT NOT NULL,
+      description TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_meets_group_id ON group_meets(group_id);
     CREATE TABLE IF NOT EXISTS parts (
       id SERIAL PRIMARY KEY,
       car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
@@ -1648,6 +1660,13 @@ app.get('/api/suggested-builds', dbRequired, requireAuth, asyncHandler(async (re
 // are none yet, the page invites the first user to create one.
 // Group creation is rate-limited (10 per user per hour) so one
 // account cannot flood the list.
+//
+// Group admin: the group's creator (created_by) is its admin —
+// there is no promotion to admin and no separate admin role.
+// Only the creator can post, edit or delete meet announcements
+// (group_meets) for that group; every signed-in user who opens the
+// group can see them, members and non-members alike. Past meets
+// stay listed, after the upcoming ones, marked as past.
 const groupCreateRate = new Map(); // userId -> [timestamps]
 function groupCreateAllowed(userId) {
   const now = Date.now();
@@ -1671,9 +1690,68 @@ function parseGroupDescription(v) {
 }
 async function groupById(id) {
   const { rows } = await pool.query(
-    `SELECT g.id, g.name, g.description, g.created_at, u.username AS created_by_username
+    `SELECT g.id, g.name, g.description, g.created_at, g.created_by, u.username AS created_by_username
      FROM groups g LEFT JOIN users u ON u.id = g.created_by WHERE g.id = $1`, [id]);
   return rows[0] || null;
+}
+// Group admin = the group's creator (created_by). No promotion —
+// a group whose creator has left (or whose account was deleted, so
+// created_by is NULL) simply has no admin until/unless the creator
+// rejoins as a member; the check below is by user id, not by
+// membership, so a creator who left is still the admin.
+function isGroupAdmin(group, userId) {
+  return !!group && group.created_by != null && Number(group.created_by) === Number(userId);
+}
+// Meet announcement validation. Each parser returns the cleaned
+// value, null for an empty optional value, or undefined when the
+// value is present but invalid (so the endpoint can reject it).
+// A meet date must be a real date in the future.
+function parseMeetTitle(v) {
+  if (v === '' || v === null || v === undefined) return undefined;
+  const title = String(v).trim();
+  if (title.length < 3 || title.length > 100) return undefined;
+  return title;
+}
+function parseMeetLocation(v) {
+  if (v === '' || v === null || v === undefined) return undefined;
+  const location = String(v).trim();
+  if (location.length < 1 || location.length > 200) return undefined;
+  return location;
+}
+function parseMeetDescription(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  const desc = String(v).trim();
+  if (desc.length > 1000) return undefined;
+  return desc || null;
+}
+function parseMeetAt(v) {
+  if (v === '' || v === null || v === undefined) return undefined;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return undefined;
+  if (d.getTime() <= Date.now()) return undefined;
+  return d.toISOString();
+}
+function meetJson(row) {
+  return {
+    id: row.id,
+    group_id: row.group_id,
+    title: row.title,
+    meet_at: row.meet_at,
+    location: row.location,
+    description: row.description || null,
+    posted_by_username: row.posted_by_username || null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+const meetCreateRate = new Map(); // userId -> [timestamps]
+function meetCreateAllowed(userId) {
+  const now = Date.now();
+  const recent = (meetCreateRate.get(userId) || []).filter((t) => now - t < 3600 * 1000);
+  if (recent.length >= 10) return false;
+  recent.push(now);
+  meetCreateRate.set(userId, recent);
+  return true;
 }
 const GROUP_BUILD_SELECT = `
   SELECT c.id, c.make, c.model, c.year, c.trim, c.engine_type, c.induction, c.power_ps,
@@ -1745,7 +1823,7 @@ app.get('/api/groups/:id', dbRequired, requireAuth, asyncHandler(async (req, res
   if (!group) return res.status(404).json({ error: 'Group not found.' });
   const [members, builds] = await Promise.all([
     pool.query(
-      `SELECT u.username, gm.joined_at FROM group_members gm
+      `SELECT u.id AS user_id, u.username, gm.joined_at FROM group_members gm
        JOIN users u ON u.id = gm.user_id
        WHERE gm.group_id = $1 ORDER BY gm.joined_at ASC, gm.id ASC`, [groupId]),
     pool.query(
@@ -1758,11 +1836,13 @@ app.get('/api/groups/:id', dbRequired, requireAuth, asyncHandler(async (req, res
   const memberCount = members.rows.length;
   const { rows: mine } = await pool.query(
     'SELECT id FROM group_members WHERE group_id = $1 AND user_id = $2', [groupId, req.user.id]);
+  const { created_by, ...groupPublic } = group;
   res.json({
-    ...group,
+    ...groupPublic,
     member_count: memberCount,
     is_member: !!mine[0],
-    members: members.rows.map((m) => ({ username: m.username || null, joined_at: m.joined_at })),
+    is_group_admin: isGroupAdmin(group, req.user.id),
+    members: members.rows.map((m) => ({ username: m.username || null, joined_at: m.joined_at, is_admin: Number(m.user_id) === Number(group.created_by) })),
     shared_builds: groupBuildsJson(builds.rows),
   });
 }));
@@ -1790,6 +1870,87 @@ app.post('/api/groups/:id/leave', dbRequired, requireAuth, asyncHandler(async (r
   const { rows: countRows } = await pool.query(
     'SELECT COUNT(*)::int AS n FROM group_members WHERE group_id = $1', [groupId]);
   res.json({ group_id: groupId, is_member: false, member_count: countRows[0].n });
+}));
+
+app.get('/api/groups/:id/meets', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  if (!groupId) return res.status(404).json({ error: 'Group not found.' });
+  if (!(await groupById(groupId))) return res.status(404).json({ error: 'Group not found.' });
+  const { rows } = await pool.query(
+    `SELECT gm.id, gm.group_id, gm.title, gm.meet_at, gm.location, gm.description,
+            gm.created_at, gm.updated_at, u.username AS posted_by_username
+     FROM group_meets gm LEFT JOIN users u ON u.id = gm.created_by
+     WHERE gm.group_id = $1
+     ORDER BY CASE WHEN gm.meet_at >= NOW() THEN 0 ELSE 1 END,
+              CASE WHEN gm.meet_at >= NOW() THEN gm.meet_at END ASC,
+              gm.meet_at DESC, gm.id DESC`,
+    [groupId]);
+  res.json(rows.map(meetJson));
+}));
+
+app.post('/api/groups/:id/meets', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  if (!groupId) return res.status(404).json({ error: 'Group not found.' });
+  const group = await groupById(groupId);
+  if (!group) return res.status(404).json({ error: 'Group not found.' });
+  if (!isGroupAdmin(group, req.user.id)) return res.status(403).json({ error: 'Only the group admin (the person who created the group) can post a meet.' });
+  const body = req.body || {};
+  const title = parseMeetTitle(body.title);
+  if (title === undefined) return res.status(400).json({ error: 'Give the meet a title between 3 and 100 characters.' });
+  const meetAt = parseMeetAt(body.meet_at);
+  if (meetAt === undefined) return res.status(400).json({ error: 'Pick a date and time in the future for the meet.' });
+  const location = parseMeetLocation(body.location);
+  if (location === undefined) return res.status(400).json({ error: 'Add a location for the meet (up to 200 characters).' });
+  const description = parseMeetDescription(body.description);
+  if (description === undefined) return res.status(400).json({ error: 'Keep the meet details under 1000 characters.' });
+  if (!meetCreateAllowed(req.user.id)) return res.status(429).json({ error: 'Too many meets posted — please wait a while and try again.' });
+  const { rows } = await pool.query(
+    `INSERT INTO group_meets (group_id, created_by, title, meet_at, location, description)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, group_id, title, meet_at, location, description, created_at, updated_at`,
+    [groupId, req.user.id, title, meetAt, location, description]);
+  res.status(201).json(meetJson({ ...rows[0], posted_by_username: req.user.username || null }));
+}));
+
+app.patch('/api/groups/:id/meets/:meetId', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  const meetId = Number(req.params.meetId);
+  if (!groupId || !meetId) return res.status(404).json({ error: 'Meet not found.' });
+  const group = await groupById(groupId);
+  if (!group) return res.status(404).json({ error: 'Group not found.' });
+  if (!isGroupAdmin(group, req.user.id)) return res.status(403).json({ error: 'Only the group admin (the person who created the group) can edit a meet.' });
+  const { rows } = await pool.query(
+    'SELECT * FROM group_meets WHERE id = $1 AND group_id = $2', [meetId, groupId]);
+  if (!rows[0]) return res.status(404).json({ error: 'Meet not found.' });
+  const existing = rows[0];
+  const body = req.body || {};
+  const title = body.title === undefined ? existing.title : parseMeetTitle(body.title);
+  if (title === undefined) return res.status(400).json({ error: 'Give the meet a title between 3 and 100 characters.' });
+  const meetAt = body.meet_at === undefined ? existing.meet_at : parseMeetAt(body.meet_at);
+  if (meetAt === undefined) return res.status(400).json({ error: 'Pick a date and time in the future for the meet.' });
+  const location = body.location === undefined ? existing.location : parseMeetLocation(body.location);
+  if (location === undefined) return res.status(400).json({ error: 'Add a location for the meet (up to 200 characters).' });
+  const description = body.description === undefined ? existing.description : parseMeetDescription(body.description);
+  if (description === undefined) return res.status(400).json({ error: 'Keep the meet details under 1000 characters.' });
+  const { rows: updated } = await pool.query(
+    `UPDATE group_meets SET title = $1, meet_at = $2, location = $3, description = $4, updated_at = NOW()
+     WHERE id = $5 AND group_id = $6
+     RETURNING id, group_id, title, meet_at, location, description, created_at, updated_at`,
+    [title, meetAt instanceof Date ? meetAt.toISOString() : meetAt, location, description, meetId, groupId]);
+  res.json(meetJson({ ...updated[0], posted_by_username: req.user.username || null }));
+}));
+
+app.delete('/api/groups/:id/meets/:meetId', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  const meetId = Number(req.params.meetId);
+  if (!groupId || !meetId) return res.status(404).json({ error: 'Meet not found.' });
+  const group = await groupById(groupId);
+  if (!group) return res.status(404).json({ error: 'Group not found.' });
+  if (!isGroupAdmin(group, req.user.id)) return res.status(403).json({ error: 'Only the group admin (the person who created the group) can delete a meet.' });
+  const { rowCount } = await pool.query(
+    'DELETE FROM group_meets WHERE id = $1 AND group_id = $2', [meetId, groupId]);
+  if (!rowCount) return res.status(404).json({ error: 'Meet not found.' });
+  res.json({ deleted: true, id: meetId });
 }));
 
 app.get('/api/follows/:carId', dbRequired, requireAuth, asyncHandler(async (req, res) => {

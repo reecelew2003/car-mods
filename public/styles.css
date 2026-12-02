@@ -380,6 +380,15 @@ a.community-tab {
 #groups-view h3 { margin-top:18px; }
 #group-detail-name { margin-top:12px; }
 @media (max-width:640px) { #create-group-form { grid-template-columns:1fr; } }
+/* Group admin badge next to the creator in the members list, and
+   past meets — greyed out with a "Past" tag, after the upcoming ones. */
+.admin-badge {
+  display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px;
+  font-weight:700; color:#1a1005; background:linear-gradient(90deg,#f59e0b,#ec4899);
+}
+.meet-past { opacity:.62; }
+.meet-card .meta { overflow-wrap:anywhere; }
+@media (max-width:640px) { #post-meet-form { grid-template-columns:1fr; } }
 #auth-form .remember-row { display:flex; align-items:flex-start; gap:10px; padding:6px 2px; cursor:pointer; font-size:14px; line-height:1.4; }
 #auth-form .remember-row input[type="checkbox"] { flex:none; width:20px; height:20px; min-width:20px; padding:0; margin:2px 0 0; accent-color:#f59e0b; cursor:pointer; }
 #auth-view { border-top:3px solid transparent; border-image:var(--grad) 1; }

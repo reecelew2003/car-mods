@@ -1268,6 +1268,9 @@ async function loadSuggested() {
 // it, even if you created it. No groups are seeded: with none yet,
 // the page invites you to create the first one.
 let currentGroupId = null;
+let currentGroup = null; // group detail just loaded (for admin checks on meets)
+let groupMeets = []; // meets for the open group, as returned by the API
+let editingMeetId = null; // id of the meet being edited, or null when posting a new one
 
 function showGroupsView(user, groupId) {
   currentUser = user;
@@ -1288,6 +1291,8 @@ function showGroupsView(user, groupId) {
 
 function showGroupsList() {
   currentGroupId = null;
+  currentGroup = null;
+  editingMeetId = null;
   $('#groups-list-view').classList.remove('hidden');
   $('#group-detail-view').classList.add('hidden');
   loadGroups();
@@ -1358,9 +1363,26 @@ async function loadGroupDetail(groupId) {
     membersBox.innerHTML = g.members.length
       ? g.members.map((m) => {
           const joined = m.joined_at ? new Date(m.joined_at).toLocaleDateString('en-GB') : null;
-          return `<div class="part"><div class="row between"><h4>${m.username ? '@' + esc(m.username) : 'A Car Mods user'}</h4><span>${joined ? 'Joined ' + esc(joined) : ''}</span></div></div>`;
+          return `<div class="part"><div class="row between"><h4>${m.username ? '@' + esc(m.username) : 'A Car Mods user'}${m.is_admin ? ' <span class="admin-badge">Admin</span>' : ''}</h4><span>${joined ? 'Joined ' + esc(joined) : ''}</span></div></div>`;
         }).join('')
       : '<p class="muted">No members yet.</p>';
+    // Meets: the post form is only for the group admin (the creator).
+    // Everyone signed in can see the announcements, members and
+    // non-members alike.
+    currentGroup = g;
+    editingMeetId = null;
+    const meetForm = $('#post-meet-form');
+    if (meetForm) {
+      meetForm.classList.toggle('hidden', !g.is_group_admin);
+      meetForm.reset();
+    }
+    const postBtn = $('#post-meet-btn');
+    if (postBtn) postBtn.textContent = 'Post meet';
+    const cancelEditBtn = $('#cancel-meet-edit-btn');
+    if (cancelEditBtn) cancelEditBtn.classList.add('hidden');
+    const meetStatus = $('#meet-status');
+    if (meetStatus) meetStatus.textContent = '';
+    loadMeets(groupId);
     const buildsBox = $('#group-builds');
     if (!g.shared_builds.length) {
       buildsBox.innerHTML = '<p class="muted">No shared builds in this group yet — share a build to show it here.</p>';
@@ -1400,6 +1422,134 @@ async function loadGroupDetail(groupId) {
     showGroupsList();
   }
 }
+
+// ---- Group meets (meet announcements, admin only to post) ----------
+// The group admin is the group's creator — the server enforces that,
+// this page only decides whether to show the post form and the
+// Edit/Delete buttons. Meets come back upcoming first (soonest
+// first), then past meets, most recent past first; past meets are
+// shown greyed out with a "Past" tag.
+function formatMeetDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('en-GB', {
+    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  });
+}
+// An ISO date as the value for a datetime-local input (local time,
+// "2026-12-20T14:30") — used to pre-fill the form when editing.
+function toDatetimeLocal(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+async function loadMeets(groupId) {
+  const box = $('#group-meets');
+  if (!box) return;
+  box.innerHTML = '<p class="muted">Loading…</p>';
+  try {
+    const meets = await api('/api/groups/' + groupId + '/meets');
+    groupMeets = meets;
+    if (!meets.length) {
+      box.innerHTML = '<p class="muted">No meets announced yet.</p>';
+      return;
+    }
+    const now = Date.now();
+    box.innerHTML = meets.map((m) => {
+      const past = new Date(m.meet_at).getTime() < now;
+      return `<div class="part meet-card${past ? ' meet-past' : ''}">
+        <div class="row between"><h4>${esc(m.title)}</h4><span>${past ? 'Past' : 'Upcoming'}</span></div>
+        <div class="meta">📅 ${esc(formatMeetDate(m.meet_at))}</div>
+        <div class="meta">📍 ${esc(m.location)}</div>
+        ${m.description ? `<div class="meta">${esc(m.description)}</div>` : ''}
+        <div class="meta">Posted by ${m.posted_by_username ? '@' + esc(m.posted_by_username) : 'a Car Mods user'}</div>
+        ${currentGroup && currentGroup.is_group_admin ? `<div class="row">
+          <button class="btn small" data-meet-edit="${m.id}" type="button">Edit</button>
+          <button class="btn small danger" data-meet-delete="${m.id}" type="button">Delete</button>
+        </div>` : ''}
+      </div>`;
+    }).join('');
+    box.querySelectorAll('[data-meet-edit]').forEach((btn) => {
+      btn.onclick = () => {
+        const meet = groupMeets.find((m) => m.id === Number(btn.dataset.meetEdit));
+        if (!meet) return;
+        editingMeetId = meet.id;
+        $('#meet-title-input').value = meet.title;
+        $('#meet-when-input').value = toDatetimeLocal(meet.meet_at);
+        $('#meet-location-input').value = meet.location;
+        $('#meet-desc-input').value = meet.description || '';
+        const postBtn = $('#post-meet-btn');
+        if (postBtn) postBtn.textContent = 'Save changes';
+        const cancelBtn = $('#cancel-meet-edit-btn');
+        if (cancelBtn) cancelBtn.classList.remove('hidden');
+        const status = $('#meet-status');
+        if (status) status.textContent = 'Editing “' + meet.title + '” — save to keep your changes.';
+        $('#post-meet-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      };
+    });
+    box.querySelectorAll('[data-meet-delete]').forEach((btn) => {
+      btn.onclick = async () => {
+        const meet = groupMeets.find((m) => m.id === Number(btn.dataset.meetDelete));
+        if (!meet) return;
+        if (!window.confirm(`Delete the meet “${meet.title}”? This can’t be undone.`)) return;
+        try {
+          await api('/api/groups/' + groupId + '/meets/' + meet.id, 'DELETE');
+          const status = $('#meet-status');
+          if (status) status.textContent = 'Meet deleted.';
+          loadMeets(groupId);
+        } catch (e) { alert(e.message); }
+      };
+    });
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Meets could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
+function resetMeetForm() {
+  editingMeetId = null;
+  const form = $('#post-meet-form');
+  if (form) form.reset();
+  const postBtn = $('#post-meet-btn');
+  if (postBtn) postBtn.textContent = 'Post meet';
+  const cancelBtn = $('#cancel-meet-edit-btn');
+  if (cancelBtn) cancelBtn.classList.add('hidden');
+}
+
+$('#post-meet-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!currentGroupId) return;
+  const status = $('#meet-status');
+  const whenRaw = $('#meet-when-input').value;
+  const body = {
+    title: $('#meet-title-input').value.trim(),
+    // datetime-local is local time; send it as an ISO instant so the
+    // server stores the same moment, whatever time zone it runs in.
+    meet_at: whenRaw ? new Date(whenRaw).toISOString() : '',
+    location: $('#meet-location-input').value.trim(),
+    description: $('#meet-desc-input').value.trim(),
+  };
+  try {
+    if (editingMeetId) {
+      await api('/api/groups/' + currentGroupId + '/meets/' + editingMeetId, 'PATCH', body);
+      if (status) status.textContent = 'Meet updated.';
+    } else {
+      await api('/api/groups/' + currentGroupId + '/meets', 'POST', body);
+      if (status) status.textContent = 'Meet posted.';
+    }
+    resetMeetForm();
+    loadMeets(currentGroupId);
+  } catch (err) {
+    if (status) status.textContent = err.message;
+  }
+});
+$('#cancel-meet-edit-btn').onclick = () => {
+  resetMeetForm();
+  const status = $('#meet-status');
+  if (status) status.textContent = '';
+};
 
 $('#group-join-btn').onclick = async () => {
   if (!currentGroupId) return;

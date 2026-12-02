@@ -97,7 +97,25 @@ Car Mods app, rebuilt as standalone deployable code.
   appear: a member's private / unshared cars never show up, and if
   an owner stops sharing, their build drops out of the group at once.
   No groups are seeded — if there are none yet, the page invites
-  you to create the first one (e.g. "Fiesta ST Owners"). Endpoints:
+  you to create the first one (e.g. "Fiesta ST Owners").
+- **Group meets (meet announcements).** The person who created a
+  group is its admin — shown with an **Admin** badge next to their
+  name in the members list — and there is no way to promote anyone
+  else to admin. Only the admin can post a meet announcement on the
+  group page: a title (3–100 characters), a date and time in the
+  future, a location, and optional details (up to 1000 characters).
+  The admin can also edit or delete a meet (delete asks first).
+  Everyone signed in who opens the group — members and non-members
+  alike — can see the meets, upcoming first (soonest first), with
+  past meets after them, greyed out and marked **Past**. Each meet
+  shows its title, date and time, location, details, and who posted
+  it (@username). Endpoints: `GET /api/groups/:id/meets`,
+  `POST /api/groups/:id/meets`,
+  `PATCH /api/groups/:id/meets/:meetId`,
+  `DELETE /api/groups/:id/meets/:meetId` (all signed in only;
+  posting, editing and deleting are admin-only, 403 otherwise, and
+  posting is limited to 10 meets per user per hour). Endpoints for
+  groups themselves:
   `GET /api/groups`, `POST /api/groups`,
   `GET /api/groups/:id`, `POST /api/groups/:id/join`,
   `POST /api/groups/:id/leave` (all signed in only).
@@ -483,7 +501,9 @@ vehicle, and it never scrapes a reg-check website.
 - **Car groups:** join a car group on a separate page (`/groups`,
   linked from the **Community** dropdown) and see the group's members
   as @usernames and the shared builds of its members — private cars
-  never appear — see "Sign-in and privacy" above.
+  never appear. The group's creator is its admin (shown with an
+  Admin badge) and can post, edit and delete meet announcements on
+  the group page — see "Sign-in and privacy" above.
 - **User lookup:** find a user by @username in the **Community** dropdown in the top bar (**Find a user** tab), view their public profile (shared builds only, plus the social links they added), and follow a build from there — see "User lookup" above.
 - **My Profile and social links:** a **My profile** page (account menu, or `/profile`) showing your @username, your shared builds and a preview of your public profile, where you add, edit or remove social links for Instagram, TikTok, YouTube, Facebook, X (Twitter) and a personal Website — handles or full links, normalised server-side to safe https URLs — see "Sign-in and privacy" above. Those links also appear on your shared builds, next to the **Follow this build** button, and on your public profile in user lookup.
 - **Banner:** the top of the site is a hero banner (`public/banner.webp` — a wide dark garage shot of a modified hatchback with an orange/pink glow, matching the site's theme, no text in the image) with the "Car Mods" title and tagline overlaid on it, readable via a dark gradient. It crops sensibly on mobile rather than stretching.
@@ -579,6 +599,8 @@ vehicle, and it never scrapes a reg-check website.
   `POST /api/groups` (signed in only — create a group; creator joins automatically),
   `GET /api/groups/:id` (signed in only — group members as @usernames and its members' shared builds only),
   `POST /api/groups/:id/join` and `POST /api/groups/:id/leave` (signed in only),
+  `GET /api/groups/:id/meets` (signed in only — that group's meet announcements, upcoming first then past),
+  `POST /api/groups/:id/meets`, `PATCH /api/groups/:id/meets/:meetId`, `DELETE /api/groups/:id/meets/:meetId` (signed in only — group admin, i.e. the creator, only),
   `GET/POST/DELETE /api/follows/:carId` (signed in only — follow status,
   follow, unfollow a shared build),
   `GET /api/cars/:id/followers` (owner only — who follows your car),
