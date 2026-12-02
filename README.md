@@ -80,6 +80,27 @@ Car Mods app, rebuilt as standalone deployable code.
   search); it returns only the fields a card needs, never owner
   emails, user IDs, private cars, maintenance, or order / tracking
   refs.
+- **Car groups.** Signed-in users can join car groups on a separate
+  **Car groups** page — open it from the **Car groups** link at the
+  bottom of the **Community** dropdown in the top bar, or go to
+  `/groups`. The page lists every group with its member count and
+  how many shared builds its members have, and anyone can create a
+  group (name 3–50 characters, description optional, up to 500
+  characters — the creator joins automatically; creation is limited
+  to 10 groups per user per hour). Join or leave any group with one
+  tap; leaving never deletes the group, even if you created it.
+  Opening a group shows its members as **@usernames only** (never
+  emails) with when they joined, and the shared builds of its
+  members — cover photo, car, @username, parts fitted / tracked,
+  follower count, Open build link and Follow / Unfollow on each card,
+  most-followed first. Only builds their owners currently share
+  appear: a member's private / unshared cars never show up, and if
+  an owner stops sharing, their build drops out of the group at once.
+  No groups are seeded — if there are none yet, the page invites
+  you to create the first one (e.g. "Fiesta ST Owners"). Endpoints:
+  `GET /api/groups`, `POST /api/groups`,
+  `GET /api/groups/:id`, `POST /api/groups/:id/join`,
+  `POST /api/groups/:id/leave` (all signed in only).
 - **User lookup.** Signed-in users can look up another user in the
   **Community** dropdown in the top bar (**Find a user** tab): type a
   username, with or without the @, at least 2 characters. Search returns at most 10
@@ -459,6 +480,10 @@ vehicle, and it never scrapes a reg-check website.
   car, @username, parts fitted / tracked and follower count, with an
   Open build link and Follow / Unfollow on each card; most-followed
   first, up to 20, signed-in users only — see "Sign-in and privacy" above.
+- **Car groups:** join a car group on a separate page (`/groups`,
+  linked from the **Community** dropdown) and see the group's members
+  as @usernames and the shared builds of its members — private cars
+  never appear — see "Sign-in and privacy" above.
 - **User lookup:** find a user by @username in the **Community** dropdown in the top bar (**Find a user** tab), view their public profile (shared builds only, plus the social links they added), and follow a build from there — see "User lookup" above.
 - **My Profile and social links:** a **My profile** page (account menu, or `/profile`) showing your @username, your shared builds and a preview of your public profile, where you add, edit or remove social links for Instagram, TikTok, YouTube, Facebook, X (Twitter) and a personal Website — handles or full links, normalised server-side to safe https URLs — see "Sign-in and privacy" above. Those links also appear on your shared builds, next to the **Follow this build** button, and on your public profile in user lookup.
 - **Banner:** the top of the site is a hero banner (`public/banner.webp` — a wide dark garage shot of a modified hatchback with an orange/pink glow, matching the site's theme, no text in the image) with the "Car Mods" title and tagline overlaid on it, readable via a dark gradient. It crops sensibly on mobile rather than stretching.
@@ -550,6 +575,10 @@ vehicle, and it never scrapes a reg-check website.
   `GET /api/users/:username` (signed in only — that user's public profile: @username and shared builds only),
   `GET /api/following` (signed in only — builds you follow),
   `GET /api/suggested-builds` (signed in only — other users' shared builds, most-followed first, up to 20),
+  `GET /api/groups` (signed in only — all groups, with member and shared-build counts),
+  `POST /api/groups` (signed in only — create a group; creator joins automatically),
+  `GET /api/groups/:id` (signed in only — group members as @usernames and its members' shared builds only),
+  `POST /api/groups/:id/join` and `POST /api/groups/:id/leave` (signed in only),
   `GET/POST/DELETE /api/follows/:carId` (signed in only — follow status,
   follow, unfollow a shared build),
   `GET /api/cars/:id/followers` (owner only — who follows your car),

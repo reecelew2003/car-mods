@@ -639,6 +639,7 @@ function showAuth() {
   $('#share-view').classList.add('hidden');
   $('#admin-view').classList.add('hidden');
   $('#profile-view').classList.add('hidden');
+  $('#groups-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   closeUserMenu();
   closeCommunityMenu();
@@ -664,6 +665,7 @@ function showApp(user) {
   $('#share-view').classList.add('hidden');
   $('#admin-view').classList.add('hidden');
   $('#profile-view').classList.add('hidden');
+  $('#groups-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -1250,6 +1252,183 @@ async function loadSuggested() {
   }
 }
 
+// ---- Car groups (/groups, a separate page) ------------------------------
+// Groups are a separate page, not another Community dropdown tab:
+// the Community dropdown has a "Car groups" link that navigates to
+// /groups. The page lists every group (member count, shared-build
+// count, whether you are a member), lets you create a group — the
+// creator joins automatically — and lets you open a group to see its
+// members as @usernames only (never emails) and the shared builds of
+// its members. Only cars the owner currently shares appear; a
+// member's private/unshared cars never do, and unsharing a car
+// removes it from the group at once. Leaving a group never deletes
+// it, even if you created it. No groups are seeded: with none yet,
+// the page invites you to create the first one.
+let currentGroupId = null;
+
+function showGroupsView(user, groupId) {
+  currentUser = user;
+  $('#auth-view').classList.add('hidden');
+  $('#share-view').classList.add('hidden');
+  $('#admin-view').classList.add('hidden');
+  $('#app-view').classList.add('hidden');
+  $('#profile-view').classList.add('hidden');
+  $('#groups-view').classList.remove('hidden');
+  $('#user-bar').classList.remove('hidden');
+  setUserIdentity(user);
+  closeUserMenu();
+  closeCommunityMenu();
+  $('#admin-link').classList.toggle('hidden', !user.is_admin);
+  if (groupId) loadGroupDetail(groupId);
+  else showGroupsList();
+}
+
+function showGroupsList() {
+  currentGroupId = null;
+  $('#groups-list-view').classList.remove('hidden');
+  $('#group-detail-view').classList.add('hidden');
+  loadGroups();
+}
+
+async function loadGroups() {
+  const box = $('#groups-list');
+  const err = $('#groups-error');
+  if (!box) return;
+  if (err) err.classList.add('hidden');
+  box.innerHTML = '<p class="muted">Loading…</p>';
+  try {
+    const list = await api('/api/groups');
+    if (!list.length) {
+      box.innerHTML = '<p class="muted">No groups yet — create the first one below. Try “Fiesta ST Owners” or “Golf GTI”.</p>';
+      return;
+    }
+    box.innerHTML = list.map((g) => `
+      <div class="part">
+        <div class="row between"><h4>${esc(g.name)}</h4><span>${g.member_count} member${g.member_count === 1 ? '' : 's'} · ${g.shared_builds_count} shared build${g.shared_builds_count === 1 ? '' : 's'}</span></div>
+        ${g.description ? `<div class="meta">${esc(g.description)}</div>` : ''}
+        <div class="meta">Created by ${g.created_by_username ? '@' + esc(g.created_by_username) : 'a Car Mods user'}${g.is_member ? ' · You’re a member' : ''}</div>
+        <div class="row">
+          <button class="btn small primary" data-open-group="${g.id}" type="button">Open group</button>
+          ${g.is_member
+            ? `<button class="btn small danger" data-group-leave="${g.id}" type="button">Leave group</button>`
+            : `<button class="btn small" data-group-join="${g.id}" type="button">Join group</button>`}
+        </div>
+      </div>`).join('');
+    box.querySelectorAll('[data-open-group]').forEach((b) => {
+      b.onclick = () => { history.pushState(null, '', '/groups/' + b.dataset.openGroup); loadGroupDetail(Number(b.dataset.openGroup)); };
+    });
+    box.querySelectorAll('[data-group-join]').forEach((b) => {
+      b.onclick = async () => {
+        try { await api('/api/groups/' + b.dataset.groupJoin + '/join', 'POST'); loadGroups(); }
+        catch (e) { alert(e.message); }
+      };
+    });
+    box.querySelectorAll('[data-group-leave]').forEach((b) => {
+      b.onclick = async () => {
+        try { await api('/api/groups/' + b.dataset.groupLeave + '/leave', 'POST'); loadGroups(); }
+        catch (e) { alert(e.message); }
+      };
+    });
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Groups could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
+async function loadGroupDetail(groupId) {
+  currentGroupId = groupId;
+  $('#groups-list-view').classList.add('hidden');
+  $('#group-detail-view').classList.remove('hidden');
+  const status = $('#group-detail-status');
+  if (status) status.textContent = '';
+  try {
+    const g = await api('/api/groups/' + groupId);
+    $('#group-detail-name').textContent = g.name;
+    $('#group-detail-meta').textContent =
+      (g.description ? g.description + ' · ' : '')
+      + `${g.member_count} member${g.member_count === 1 ? '' : 's'} · ${g.shared_builds.length} shared build${g.shared_builds.length === 1 ? '' : 's'}`
+      + (g.created_by_username ? ` · Created by @${g.created_by_username}` : '');
+    const joinBtn = $('#group-join-btn');
+    const leaveBtn = $('#group-leave-btn');
+    if (joinBtn) joinBtn.classList.toggle('hidden', !!g.is_member);
+    if (leaveBtn) leaveBtn.classList.toggle('hidden', !g.is_member);
+    const membersBox = $('#group-members');
+    membersBox.innerHTML = g.members.length
+      ? g.members.map((m) => {
+          const joined = m.joined_at ? new Date(m.joined_at).toLocaleDateString('en-GB') : null;
+          return `<div class="part"><div class="row between"><h4>${m.username ? '@' + esc(m.username) : 'A Car Mods user'}</h4><span>${joined ? 'Joined ' + esc(joined) : ''}</span></div></div>`;
+        }).join('')
+      : '<p class="muted">No members yet.</p>';
+    const buildsBox = $('#group-builds');
+    if (!g.shared_builds.length) {
+      buildsBox.innerHTML = '<p class="muted">No shared builds in this group yet — share a build to show it here.</p>';
+    } else {
+      buildsBox.innerHTML = g.shared_builds.map((b) => {
+        const title = [b.year, b.make, b.model, b.trim].filter(Boolean).join(' ');
+        const owner = b.owner_username ? '@' + b.owner_username : 'a Car Mods user';
+        return `<div class="part">
+          <div class="row between"><h4>${b.cover_photo_id ? `<img class="car-thumb" src="/api/photos/${b.cover_photo_id}" alt=""> ` : ''}${esc(title)}</h4><span>${b.fitted_count} fitted · ${b.parts_count} parts</span></div>
+          <div class="meta">Built by ${esc(owner)}${b.engine_type ? ' · ' + esc(fullEngineType(b.engine_type, b.induction)) : ''}${b.power_ps ? ' · ' + esc(powerLabel(b.power_ps)) : ''}${b.colour ? ' · ' + esc(b.colour) : ''}</div>
+          <div class="meta">👥 <span data-group-follower-count="${b.id}">${b.follower_count}</span> follower${b.follower_count === 1 ? '' : 's'}</div>
+          <div class="row">
+            <a class="btn small primary" href="${esc(b.share_path)}" target="_blank" rel="noopener">Open build</a>
+            <button class="btn small" data-group-follow="${b.id}" type="button">${b.following ? '✓ Following — tap to unfollow' : 'Follow this build'}</button>
+          </div>
+        </div>`;
+      }).join('');
+      buildsBox.querySelectorAll('[data-group-follow]').forEach((btn) => {
+        btn.onclick = async () => {
+          const carId = btn.dataset.groupFollow;
+          const isFollowing = btn.textContent.includes('Following');
+          try {
+            const result = isFollowing
+              ? await api('/api/follows/' + carId, 'DELETE')
+              : await api('/api/follows/' + carId, 'POST');
+            btn.textContent = result.following ? '✓ Following — tap to unfollow' : 'Follow this build';
+            const countEl = buildsBox.querySelector(`[data-group-follower-count="${carId}"]`);
+            if (countEl) countEl.textContent = String(result.follower_count);
+            loadFollowing();
+          } catch (e) { alert(e.message); }
+        };
+      });
+    }
+  } catch (e) {
+    const err = $('#groups-error');
+    if (err) { err.textContent = e.message; err.classList.remove('hidden'); }
+    showGroupsList();
+  }
+}
+
+$('#group-join-btn').onclick = async () => {
+  if (!currentGroupId) return;
+  try { await api('/api/groups/' + currentGroupId + '/join', 'POST'); loadGroupDetail(currentGroupId); }
+  catch (e) { const s = $('#group-detail-status'); if (s) s.textContent = e.message; }
+};
+$('#group-leave-btn').onclick = async () => {
+  if (!currentGroupId) return;
+  try { await api('/api/groups/' + currentGroupId + '/leave', 'POST'); loadGroupDetail(currentGroupId); }
+  catch (e) { const s = $('#group-detail-status'); if (s) s.textContent = e.message; }
+};
+$('#groups-back-btn').onclick = () => {
+  history.pushState(null, '', '/groups');
+  showGroupsList();
+};
+$('#create-group-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const status = $('#create-group-status');
+  const name = $('#group-name-input').value.trim();
+  const description = $('#group-desc-input').value.trim();
+  if (status) status.textContent = 'Creating group…';
+  try {
+    const group = await api('/api/groups', 'POST', { name, description });
+    e.target.reset();
+    if (status) status.textContent = `Group “${group.name}” created — you’re a member.`;
+    history.pushState(null, '', '/groups/' + group.id);
+    loadGroupDetail(group.id);
+  } catch (err) {
+    if (status) status.textContent = err.message;
+  }
+});
+
 // ---- User lookup (signed-in user) ---------------------------------------
 // Search by @username (with or without the @, at least 2 characters)
 // and view that user's public profile: @username plus their currently
@@ -1381,6 +1560,7 @@ function showProfileView(user) {
   $('#share-view').classList.add('hidden');
   $('#admin-view').classList.add('hidden');
   $('#app-view').classList.add('hidden');
+  $('#groups-view').classList.add('hidden');
   $('#profile-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -2030,6 +2210,7 @@ async function loadAdmin() {
   $('#auth-view').classList.add('hidden');
   $('#app-view').classList.add('hidden');
   $('#share-view').classList.add('hidden');
+  $('#groups-view').classList.add('hidden');
   $('#admin-view').classList.remove('hidden');
   try {
     const stats = await api('/api/admin/stats');
@@ -2083,6 +2264,7 @@ async function loadShare(token) {
   $('#auth-view').classList.add('hidden');
   $('#app-view').classList.add('hidden');
   $('#profile-view').classList.add('hidden');
+  $('#groups-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   const view = $('#share-view');
   view.classList.remove('hidden');
@@ -2584,6 +2766,16 @@ $('#finder-by-part').onclick = () => {
     try {
       const user = await api('/api/auth/me');
       showProfileView(user);
+    } catch (e) {
+      showAuth();
+    }
+    return;
+  }
+  const groupsMatch = location.pathname.match(/^\/groups(?:\/(\d+))?$/);
+  if (groupsMatch) {
+    try {
+      const user = await api('/api/auth/me');
+      showGroupsView(user, groupsMatch[1] ? Number(groupsMatch[1]) : null);
     } catch (e) {
       showAuth();
     }

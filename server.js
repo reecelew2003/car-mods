@@ -14,7 +14,11 @@
 // link. There is no public (signed-out) list of other users' cars —
 // discovery is signed-in only, via the Suggested builds tab in the
 // Community dropdown (GET /api/suggested-builds), which lists only
-// cars other users currently share.
+// cars other users currently share. Car groups (GET /api/groups,
+// /groups page) let signed-in users join a group — e.g. owners of
+// one model — see the group's members as @usernames only and the
+// shared builds of its members; a member's private/unshared cars
+// never appear, and no emails are ever returned for other users.
 //
 // No personal data is seeded. A new account starts with an empty
 // garage — no cars, parts or plans — and adds their own car. No data,
@@ -275,6 +279,22 @@ async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_car_photos_car_id ON car_photos(car_id);
+    CREATE TABLE IF NOT EXISTS groups (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS group_members (
+      id SERIAL PRIMARY KEY,
+      group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (group_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_members_group_id ON group_members(group_id);
+    CREATE INDEX IF NOT EXISTS idx_group_members_user_id ON group_members(user_id);
     CREATE TABLE IF NOT EXISTS parts (
       id SERIAL PRIMARY KEY,
       car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
@@ -1611,6 +1631,165 @@ app.get('/api/suggested-builds', dbRequired, requireAuth, asyncHandler(async (re
     ...rest,
     share_path: share_token ? `/share/${share_token}` : null,
   })));
+}));
+
+// ---- Car groups: join a group, see its members and their shared builds --
+// Signed-in only. A group is a named community (e.g. owners of one
+// model): anyone signed in can create one, join it or leave it. The
+// group page (/groups) is a separate page, reached from the
+// Community dropdown. Members are shown as @usernames only — never
+// emails, never user_ids — and the builds shown for a group are only
+// the cars its members currently share (shared = TRUE); a member's
+// private/unshared cars never appear, even though they are a member.
+// If an owner stops sharing, their build drops out of the group at
+// once (the follow row, if any, stays — as with Following). Leaving
+// a group never deletes it, even if the leaver created it: the group
+// stays for its remaining members. No groups are seeded — if there
+// are none yet, the page invites the first user to create one.
+// Group creation is rate-limited (10 per user per hour) so one
+// account cannot flood the list.
+const groupCreateRate = new Map(); // userId -> [timestamps]
+function groupCreateAllowed(userId) {
+  const now = Date.now();
+  const recent = (groupCreateRate.get(userId) || []).filter((t) => now - t < 3600 * 1000);
+  if (recent.length >= 10) return false;
+  recent.push(now);
+  groupCreateRate.set(userId, recent);
+  return true;
+}
+function parseGroupName(v) {
+  if (v === '' || v === null || v === undefined) return undefined;
+  const name = String(v).trim();
+  if (name.length < 3 || name.length > 50) return undefined;
+  return name;
+}
+function parseGroupDescription(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  const desc = String(v).trim();
+  if (desc.length > 500) return undefined;
+  return desc;
+}
+async function groupById(id) {
+  const { rows } = await pool.query(
+    `SELECT g.id, g.name, g.description, g.created_at, u.username AS created_by_username
+     FROM groups g LEFT JOIN users u ON u.id = g.created_by WHERE g.id = $1`, [id]);
+  return rows[0] || null;
+}
+const GROUP_BUILD_SELECT = `
+  SELECT c.id, c.make, c.model, c.year, c.trim, c.engine_type, c.induction, c.power_ps,
+         c.colour, c.share_token, c.created_at, u.username AS owner_username,
+         ${COVER_PHOTO_SQL},
+         (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id AND p.status = 'fitted') AS fitted_count,
+         (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id) AS parts_count,
+         (SELECT COUNT(*)::int FROM follows f WHERE f.car_id = c.id) AS follower_count,
+         EXISTS (SELECT 1 FROM follows f WHERE f.car_id = c.id AND f.follower_user_id = $1) AS following
+  FROM cars c
+  LEFT JOIN users u ON u.id = c.user_id`;
+function groupBuildsJson(rows) {
+  return rows.map(({ share_token, ...rest }) => ({
+    ...rest,
+    share_path: share_token ? `/share/${share_token}` : null,
+  }));
+}
+
+app.get('/api/groups', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT g.id, g.name, g.description, g.created_at, u.username AS created_by_username,
+            (SELECT COUNT(*)::int FROM group_members gm WHERE gm.group_id = g.id) AS member_count,
+            (SELECT COUNT(DISTINCT c.id)::int FROM cars c
+             JOIN group_members gm ON gm.user_id = c.user_id
+             WHERE gm.group_id = g.id AND c.shared = TRUE) AS shared_builds_count,
+            EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = g.id AND gm.user_id = $1) AS is_member
+     FROM groups g LEFT JOIN users u ON u.id = g.created_by
+     ORDER BY member_count DESC, g.created_at DESC, g.id DESC`,
+    [req.user.id]);
+  res.json(rows);
+}));
+
+app.post('/api/groups', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const name = parseGroupName((req.body || {}).name);
+  if (name === undefined) return res.status(400).json({ error: 'Give the group a name between 3 and 50 characters.' });
+  const description = parseGroupDescription((req.body || {}).description);
+  if (description === undefined) return res.status(400).json({ error: 'Keep the description under 500 characters.' });
+  if (!groupCreateAllowed(req.user.id)) return res.status(429).json({ error: 'Too many groups created — please wait a while and try again.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      'INSERT INTO groups (name, description, created_by) VALUES ($1, $2, $3) RETURNING id, name, description, created_at',
+      [name, description, req.user.id]);
+    const group = rows[0];
+    await client.query(
+      'INSERT INTO group_members (group_id, user_id) VALUES ($1, $2) ON CONFLICT (group_id, user_id) DO NOTHING',
+      [group.id, req.user.id]);
+    await client.query('COMMIT');
+    res.status(201).json({
+      ...group,
+      created_by_username: req.user.username || null,
+      member_count: 1,
+      shared_builds_count: 0,
+      is_member: true,
+    });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}));
+
+app.get('/api/groups/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  if (!groupId) return res.status(404).json({ error: 'Group not found.' });
+  const group = await groupById(groupId);
+  if (!group) return res.status(404).json({ error: 'Group not found.' });
+  const [members, builds] = await Promise.all([
+    pool.query(
+      `SELECT u.username, gm.joined_at FROM group_members gm
+       JOIN users u ON u.id = gm.user_id
+       WHERE gm.group_id = $1 ORDER BY gm.joined_at ASC, gm.id ASC`, [groupId]),
+    pool.query(
+      GROUP_BUILD_SELECT + `
+       JOIN group_members gm ON gm.user_id = c.user_id
+       WHERE gm.group_id = $2 AND c.shared = TRUE AND c.user_id IS NOT NULL
+       ORDER BY follower_count DESC, c.created_at DESC, c.id DESC`,
+      [req.user.id, groupId]),
+  ]);
+  const memberCount = members.rows.length;
+  const { rows: mine } = await pool.query(
+    'SELECT id FROM group_members WHERE group_id = $1 AND user_id = $2', [groupId, req.user.id]);
+  res.json({
+    ...group,
+    member_count: memberCount,
+    is_member: !!mine[0],
+    members: members.rows.map((m) => ({ username: m.username || null, joined_at: m.joined_at })),
+    shared_builds: groupBuildsJson(builds.rows),
+  });
+}));
+
+app.post('/api/groups/:id/join', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  if (!groupId) return res.status(404).json({ error: 'Group not found.' });
+  if (!(await groupById(groupId))) return res.status(404).json({ error: 'Group not found.' });
+  const { rows } = await pool.query(
+    'INSERT INTO group_members (group_id, user_id) VALUES ($1, $2) ON CONFLICT (group_id, user_id) DO NOTHING RETURNING id',
+    [groupId, req.user.id]);
+  if (!rows[0]) return res.status(409).json({ error: 'You’re already a member of this group.' });
+  const { rows: countRows } = await pool.query(
+    'SELECT COUNT(*)::int AS n FROM group_members WHERE group_id = $1', [groupId]);
+  res.status(201).json({ group_id: groupId, is_member: true, member_count: countRows[0].n });
+}));
+
+app.post('/api/groups/:id/leave', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  if (!groupId) return res.status(404).json({ error: 'Group not found.' });
+  if (!(await groupById(groupId))) return res.status(404).json({ error: 'Group not found.' });
+  const { rowCount } = await pool.query(
+    'DELETE FROM group_members WHERE group_id = $1 AND user_id = $2', [groupId, req.user.id]);
+  if (!rowCount) return res.status(404).json({ error: 'You’re not a member of this group.' });
+  const { rows: countRows } = await pool.query(
+    'SELECT COUNT(*)::int AS n FROM group_members WHERE group_id = $1', [groupId]);
+  res.json({ group_id: groupId, is_member: false, member_count: countRows[0].n });
 }));
 
 app.get('/api/follows/:carId', dbRequired, requireAuth, asyncHandler(async (req, res) => {

@@ -45,6 +45,7 @@
             <div id="user-lookup-results"></div>
             <div id="user-profile"></div>
           </div>
+          <a id="groups-link" class="btn community-groups-link" href="/groups" role="menuitem">👥 Car groups</a>
         </div>
       </div>
       <div class="user-menu-wrap">
@@ -130,6 +131,43 @@
         <p class="muted">Feedback sent from the app by signed-in users — newest first. Only admins can see this.</p>
         <div id="admin-feedback"><p class="muted">Loading…</p></div>
       </div>
+    </div>
+  </section>
+
+  <!-- Car groups (shown at /groups, signed in) -->
+  <section id="groups-view" class="card hidden">
+    <div class="row between">
+      <h2>👥 Car groups</h2>
+      <a class="btn" href="/">Back to garage</a>
+    </div>
+    <p class="muted">Join a group for your car — Fiesta ST owners, Golf GTI owners, or any group you like — and see the other members and the builds they’ve shared. Members are shown as @usernames only, and only builds their owners have shared appear here; private cars never do.</p>
+    <p id="groups-error" class="error hidden"></p>
+    <div id="groups-list-view">
+      <h3>All groups</h3>
+      <div id="groups-list"><p class="muted">Loading…</p></div>
+      <h3>Create a group</h3>
+      <form id="create-group-form" class="form-grid">
+        <input id="group-name-input" name="name" placeholder="Group name, e.g. Fiesta ST Owners" maxlength="50" required autocomplete="off">
+        <input id="group-desc-input" name="description" placeholder="What’s this group for? (optional)" maxlength="500" autocomplete="off" class="span2">
+        <button class="btn primary span2" type="submit" id="create-group-btn">Create group</button>
+      </form>
+      <p id="create-group-status" class="muted"></p>
+    </div>
+    <div id="group-detail-view" class="hidden">
+      <div class="row">
+        <button id="groups-back-btn" class="btn" type="button">← All groups</button>
+      </div>
+      <h3 id="group-detail-name"></h3>
+      <p id="group-detail-meta" class="muted"></p>
+      <div class="row">
+        <button id="group-join-btn" class="btn primary" type="button">Join group</button>
+        <button id="group-leave-btn" class="btn danger hidden" type="button">Leave group</button>
+      </div>
+      <p id="group-detail-status" class="muted"></p>
+      <h3>Members</h3>
+      <div id="group-members"></div>
+      <h3>Shared builds in this group</h3>
+      <div id="group-builds"></div>
     </div>
   </section>
 
