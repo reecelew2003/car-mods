@@ -663,6 +663,17 @@ function setAuthMode(mode) {
   // "Keep me logged in" is a log-in choice only — new accounts stay
   // logged in for 30 days either way, so hide it when signing up.
   $('#remember-row').classList.toggle('hidden', mode !== 'login');
+  // A username is required at sign-up, so the field (and its
+  // permanence warning) only shows in sign-up mode — and it is only
+  // `required` there, so it can never block a log-in.
+  const usernameInput = $('#auth-username');
+  const usernameHint = $('#auth-username-hint');
+  if (usernameInput) {
+    usernameInput.classList.toggle('hidden', mode !== 'signup');
+    usernameInput.required = mode === 'signup';
+    if (mode !== 'signup') usernameInput.value = '';
+  }
+  if (usernameHint) usernameHint.classList.toggle('hidden', mode !== 'signup');
   $('#auth-error').classList.add('hidden');
 }
 function showApp(user) {
@@ -908,6 +919,21 @@ $('#auth-form').addEventListener('submit', async (e) => {
   if (authMode === 'login') body.remember = !!document.getElementById('remember-me').checked;
   else delete body.remember;
   $('#auth-error').classList.add('hidden');
+  // Inline username check at sign-up, before the server is even
+  // asked — the server re-checks (missing / invalid / taken) and
+  // its error is shown in the same place if the name was taken
+  // since the page loaded.
+  if (authMode === 'signup') {
+    const typed = String(body.username || '').trim();
+    if (!/^[A-Za-z0-9_]{3,20}$/.test(typed)) {
+      const el = $('#auth-error');
+      el.textContent = typed
+        ? 'Username must be 3–20 characters, letters, numbers and underscores only.'
+        : 'Pick a username — it’s required when you create an account.';
+      el.classList.remove('hidden');
+      return;
+    }
+  }
   try {
     const user = await api(authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login', 'POST', body);
     e.target.reset();

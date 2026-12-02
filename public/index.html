@@ -95,6 +95,8 @@
     <form id="auth-form" class="form-grid">
       <input name="email" type="email" placeholder="Email" required autocomplete="email">
       <input name="password" type="password" placeholder="Password (at least 8 characters)" required autocomplete="current-password" minlength="8">
+      <input id="auth-username" name="username" type="text" placeholder="Username — required, 3–20 characters" maxlength="20" autocomplete="username">
+      <p id="auth-username-hint" class="muted span2">This is your public @username — it shows on your shared builds, and it’s permanent: you can’t change it later.</p>
       <label id="remember-row" class="remember-row span2" for="remember-me">
         <input id="remember-me" name="remember" type="checkbox" checked>
         <span>Keep me logged in <span class="muted">— stay signed in for 30 days. Untick to sign out when you close the browser.</span></span>

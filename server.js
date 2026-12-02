@@ -60,14 +60,15 @@
 // falls back to honest eBay UK / Google Shopping search links when
 // eBay blocks the fetch — see that endpoint below.
 //
-// Usernames + following: users can pick a public username (3–20
-// chars, letters/digits/underscore, stored lowercase, unique
-// case-insensitively) shown as @username on shared builds, in the
-// top bar and in admin lists, falling back to their email when they
-// have not picked one. A username is PERMANENT once set: it can
-// never be changed or removed, by the user, by sign-up, or by an
-// admin — PATCH /api/auth/profile rejects any change to an existing
-// username (see that endpoint). A signed-in user can follow a shared car
+// Usernames + following: a username is REQUIRED when signing up
+// (3–20 chars, letters/digits/underscore, stored lowercase, unique
+// case-insensitively) and is shown as @username on shared builds, in the
+// top bar and in admin lists. Accounts created before it was required
+// may have no username — they keep working and are prompted to pick
+// one (never forced, and never invented for them). A username is
+// PERMANENT once set: it can never be changed or removed, by the user,
+// by sign-up, or by an admin — PATCH /api/auth/profile rejects any
+// change to an existing username (see that endpoint). A signed-in user can follow a shared car
 // (`follows` table); following never makes an unshared car visible,
 // and unsharing a car cuts followers' access until it is shared
 // again. Emails are never shown to other users on share views or in
@@ -1604,10 +1605,15 @@ app.post('/api/auth/signup', dbRequired, asyncHandler(async (req, res) => {
   if (!password || String(password).length < 8) {
     return res.status(400).json({ error: 'Password must be at least 8 characters.' });
   }
-  // Optional username at sign-up — same validation rules, and
+  // Username is REQUIRED at sign-up — same validation rules, and
   // permanent once set (this only creates a new user, so it can
-  // never overwrite an existing account's username).
+  // never overwrite an existing account's username). Accounts
+  // created before this was required may still have no username;
+  // they keep working and pick one later via PATCH /api/auth/profile.
   const cleanUsername = parseUsername(username);
+  if (cleanUsername === null) {
+    return res.status(400).json({ error: 'Pick a username — it’s required when you create an account (3–20 characters, letters, numbers and underscores only).' });
+  }
   if (cleanUsername === undefined) {
     return res.status(400).json({ error: 'Username must be 3–20 characters, letters, numbers and underscores only.' });
   }

@@ -60,12 +60,13 @@ Car Mods app, rebuilt as standalone deployable code.
   There is no public (signed-out) list or browse of other users' cars —
   signed-in users can discover shared builds in the **Suggested builds**
   tab of the **Community** dropdown instead (see below).
-- **Usernames — permanent once set.** Pick a username in the account menu (top bar) — 3–20
+- **Usernames — required at sign-up, permanent once set.** Pick a username when you create an account — 3–20
   characters, letters, numbers and underscores, stored lowercase, unique
-  across the app. It is shown publicly as **@username** on shared builds
+  across the app (the sign-up form checks it as you go, and the server
+  rejects a missing, invalid or already-taken username). It is shown publicly as **@username** on shared builds
   ("Built by @username"), in the top bar, and in the admin's visitor and
-  feedback lists (falling back to the email when no username is set).
-  Existing users without a username keep working exactly as before and
+  feedback lists. Existing users who signed up before this was required
+  and have no username keep working exactly as before and
   are never locked out — the app just prompts them to pick one. Once you
   save a username it is **permanent: it can never be changed or removed**,
   by you, by signing up again, or by an admin — the server rejects any
@@ -638,7 +639,7 @@ the model for you to pick, saying the MOT credentials aren't set.
 
 ## Features
 
-- **Usernames and following:** pick a public @username in the account menu (3–20 characters, letters/numbers/underscores, unique, **permanent once set — it can never be changed or removed**); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
+- **Usernames and following:** pick a public @username when you sign up (3–20 characters, letters/numbers/underscores, unique, **permanent once set — it can never be changed or removed**); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
 - **Photos:** add photos to a build (up to 10 per car, 5 MB each, JPEG/PNG/WebP, stored in Postgres so they survive redeploys), with captions, a gallery with a lightbox, and the first photo as the car's cover image. Photos of shared builds are visible on the share link; private cars' photos are never exposed — see "Photos" above.
 - **Photo map:** photographers post photos pinned where they were taken on a separate **Photo map** page (`/map`, linked from the **Community** dropdown) — tap the map to drop a pin, with a photo, optional caption and optional link to one of your own cars. Pins are public to all signed-in users, show the photographer's @username only, and only the poster (or a site admin) can delete one — see "Photo map" above.
 - **Gallery:** the same shared photos as the Photo map, in a grid on a separate **Gallery** page (`/gallery`, linked from the **Community** dropdown) — newest first, tap a photo to see it larger with a link to its shared build when the linked car is shared. Posting from the Gallery is the same photo-spot post, with a location optional (no pin without one) — see "Gallery" above.
