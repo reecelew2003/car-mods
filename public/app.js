@@ -820,10 +820,12 @@ document.addEventListener('keydown', (e) => {
 });
 $('#admin-link').addEventListener('click', closeUserMenu);
 
-// ---- Top-bar Community dropdown (Following + Find a user) ---------------
+// ---- Top-bar Community dropdown (Following + Suggested builds + Find a user) ---------------
 // Same hideaway pattern as the account menu: a "Community" button in
-// the top bar opens a dropdown with two panes — Following (the list
-// from GET /api/following) and Find a user (the username lookup).
+// the top bar opens a dropdown with three panes — Following (the list
+// from GET /api/following), Suggested builds (other users' shared
+// builds, from GET /api/suggested-builds) and Find a user (the
+// username lookup).
 // It closes on tap-away or Escape, and when an "Open build" link is
 // chosen (it opens in a new tab). Follow/unfollow and profile views
 // stay inside the dropdown, so they do not close it.
@@ -835,15 +837,18 @@ function closeCommunityMenu() {
   clearDropdownTop(menu);
 }
 function showCommunityTab(name) {
-  const tab = name === 'lookup' ? 'lookup' : 'following';
+  const tab = name === 'lookup' ? 'lookup' : name === 'suggested' ? 'suggested' : 'following';
   document.querySelectorAll('.community-tab').forEach((b) => {
     b.classList.toggle('active', b.dataset.communityTab === tab);
   });
   const following = $('#community-pane-following');
+  const suggested = $('#community-pane-suggested');
   const lookup = $('#community-pane-lookup');
   if (following) following.classList.toggle('hidden', tab !== 'following');
+  if (suggested) suggested.classList.toggle('hidden', tab !== 'suggested');
   if (lookup) lookup.classList.toggle('hidden', tab !== 'lookup');
   if (tab === 'following') loadFollowing();
+  if (tab === 'suggested') loadSuggested();
 }
 function toggleCommunityMenu() {
   const menu = $('#community-menu');
@@ -1183,6 +1188,56 @@ async function loadFollowing() {
     });
   } catch (e) {
     box.innerHTML = `<p class="muted">Following could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
+// ---- Suggested builds (signed-in user) --------------------------------
+// Other users' shared builds, from GET /api/suggested-builds —
+// most-followed first, then most recently updated, capped at 20 by
+// the server. The viewer's own cars and unshared cars never appear
+// (the server excludes them), and only @username is shown, never
+// the owner's email. Each card has an Open build link and a
+// Follow / Unfollow button using the same /api/follows endpoints
+// as the share-link Follow button.
+async function loadSuggested() {
+  const box = $('#suggested-list');
+  if (!box) return;
+  try {
+    const list = await api('/api/suggested-builds');
+    if (!list.length) {
+      box.innerHTML = '<p class="muted">No suggested builds yet — share a build to be discovered here.</p>';
+      return;
+    }
+    box.innerHTML = list.map((b) => {
+      const title = [b.year, b.make, b.model, b.trim].filter(Boolean).join(' ');
+      const owner = b.owner_username ? '@' + b.owner_username : 'a Car Mods user';
+      return `<div class="part">
+        <div class="row between"><h4>${b.cover_photo_id ? `<img class="car-thumb" src="/api/photos/${b.cover_photo_id}" alt=""> ` : ''}${esc(title)}</h4><span>${b.fitted_count} fitted · ${b.parts_count} parts</span></div>
+        <div class="meta">Built by ${esc(owner)}${b.engine_type ? ' · ' + esc(fullEngineType(b.engine_type, b.induction)) : ''}${b.power_ps ? ' · ' + esc(powerLabel(b.power_ps)) : ''}${b.colour ? ' · ' + esc(b.colour) : ''}</div>
+        <div class="meta">👥 <span data-suggested-follower-count="${b.id}">${b.follower_count}</span> follower${b.follower_count === 1 ? '' : 's'}</div>
+        <div class="row">
+          <a class="btn small primary" href="${esc(b.share_path)}" target="_blank" rel="noopener">Open build</a>
+          <button class="btn small" data-suggested-follow="${b.id}" type="button">${b.following ? '✓ Following — tap to unfollow' : 'Follow this build'}</button>
+        </div>
+      </div>`;
+    }).join('');
+    box.querySelectorAll('[data-suggested-follow]').forEach((btn) => {
+      btn.onclick = async () => {
+        const carId = btn.dataset.suggestedFollow;
+        const isFollowing = btn.textContent.includes('Following');
+        try {
+          const result = isFollowing
+            ? await api('/api/follows/' + carId, 'DELETE')
+            : await api('/api/follows/' + carId, 'POST');
+          btn.textContent = result.following ? '✓ Following — tap to unfollow' : 'Follow this build';
+          const countEl = box.querySelector(`[data-suggested-follower-count="${carId}"]`);
+          if (countEl) countEl.textContent = String(result.follower_count);
+          loadFollowing();
+        } catch (e) { alert(e.message); }
+      };
+    });
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Suggested builds could not be loaded just now (${esc(e.message)}).</p>`;
   }
 }
 

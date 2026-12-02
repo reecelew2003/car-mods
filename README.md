@@ -25,7 +25,9 @@ Car Mods app, rebuilt as standalone deployable code.
   Profile page) are shown on the shared build next to the
   **Follow this build** button, as clickable links opening in a new
   tab; if they set none, the row is just the Follow button.
-  There is no public list or browse of other users' cars.
+  There is no public (signed-out) list or browse of other users' cars —
+  signed-in users can discover shared builds in the **Suggested builds**
+  tab of the **Community** dropdown instead (see below).
 - **Usernames — permanent once set.** Pick a username in the account menu (top bar) — 3–20
   characters, letters, numbers and underscores, stored lowercase, unique
   across the app. It is shown publicly as **@username** on shared builds
@@ -52,6 +54,23 @@ Car Mods app, rebuilt as standalone deployable code.
   own car is not allowed (it is already in your garage). The owner
   can see who follows their car — a follower count and @usernames in
   the Share panel — while other users see only the count.
+- **Suggested builds.** Signed-in users can discover other people's
+  builds in the **Community** dropdown in the top bar (**Suggested
+  builds** tab): shared builds from other users only — never your own
+  cars, never unshared cars — most-followed first, then most recently
+  updated, up to 20. Each card shows the cover photo (first photo, if
+  any), make / model / year / trim, the owner's @username, parts fitted
+  / parts tracked, follower count, and an Open build link plus a
+  Follow / Unfollow button (the same follow endpoints as the share
+  link). If an owner stops sharing, their build disappears from
+  Suggested builds at once. If nobody else has shared a build yet,
+  the tab says "No suggested builds yet — share a build to be
+  discovered here." Signed-out visitors cannot see this list at all —
+  there is no public browse page. The endpoint is
+  `GET /api/suggested-builds` (signed in only, rate-limited like user
+  search); it returns only the fields a card needs, never owner
+  emails, user IDs, private cars, maintenance, or order / tracking
+  refs.
 - **User lookup.** Signed-in users can look up another user in the
   **Community** dropdown in the top bar (**Find a user** tab): type a
   username, with or without the @, at least 2 characters. Search returns at most 10
@@ -404,6 +423,11 @@ vehicle, and it never scrapes a reg-check website.
 
 - **Usernames and following:** pick a public @username in the account menu (3–20 characters, letters/numbers/underscores, unique, **permanent once set — it can never be changed or removed**); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
 - **Photos:** add photos to a build (up to 10 per car, 5 MB each, JPEG/PNG/WebP, stored in Postgres so they survive redeploys), with captions, a gallery with a lightbox, and the first photo as the car's cover image. Photos of shared builds are visible on the share link; private cars' photos are never exposed — see "Photos" above.
+- **Suggested builds:** discover other people's shared builds in the
+  **Community** dropdown (**Suggested builds** tab) — cover photo,
+  car, @username, parts fitted / tracked and follower count, with an
+  Open build link and Follow / Unfollow on each card; most-followed
+  first, up to 20, signed-in users only — see "Sign-in and privacy" above.
 - **User lookup:** find a user by @username in the **Community** dropdown in the top bar (**Find a user** tab), view their public profile (shared builds only, plus the social links they added), and follow a build from there — see "User lookup" above.
 - **My Profile and social links:** a **My profile** page (account menu, or `/profile`) showing your @username, your shared builds and a preview of your public profile, where you add, edit or remove social links for Instagram, TikTok, YouTube, Facebook, X (Twitter) and a personal Website — handles or full links, normalised server-side to safe https URLs — see "Sign-in and privacy" above. Those links also appear on your shared builds, next to the **Follow this build** button, and on your public profile in user lookup.
 - **Banner:** the top of the site is a hero banner (`public/banner.webp` — a wide dark garage shot of a modified hatchback with an orange/pink glow, matching the site's theme, no text in the image) with the "Car Mods" title and tagline overlaid on it, readable via a dark gradient. It crops sensibly on mobile rather than stretching.
@@ -491,6 +515,7 @@ vehicle, and it never scrapes a reg-check website.
   `GET /api/users/search?q=<username>` (signed in only — find users by username, max 10 results),
   `GET /api/users/:username` (signed in only — that user's public profile: @username and shared builds only),
   `GET /api/following` (signed in only — builds you follow),
+  `GET /api/suggested-builds` (signed in only — other users' shared builds, most-followed first, up to 20),
   `GET/POST/DELETE /api/follows/:carId` (signed in only — follow status,
   follow, unfollow a shared build),
   `GET /api/cars/:id/followers` (owner only — who follows your car),

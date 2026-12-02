@@ -24,11 +24,16 @@
         <div id="community-menu" class="community-menu hidden" role="menu">
           <nav class="community-tabs" aria-label="Community">
             <button data-community-tab="following" class="community-tab active" type="button">Following</button>
+            <button data-community-tab="suggested" class="community-tab" type="button">Suggested builds</button>
             <button data-community-tab="lookup" class="community-tab" type="button">Find a user</button>
           </nav>
           <div id="community-pane-following">
             <p class="muted">Builds you follow — open a shared build from its link and tap Follow to add it here. If the owner stops sharing it, it disappears from this list.</p>
             <div id="following-list"><p class="muted">Loading…</p></div>
+          </div>
+          <div id="community-pane-suggested" class="hidden">
+            <p class="muted">Shared builds from other people, most-followed first. Only builds their owners have shared — if an owner stops sharing, their build disappears from here.</p>
+            <div id="suggested-list"><p class="muted">Loading…</p></div>
           </div>
           <div id="community-pane-lookup" class="hidden">
             <p class="muted">Look up a user by their @username to see their public profile — only the builds they have shared. Private cars, emails and maintenance are never shown. Type at least 2 characters, with or without the @.</p>

@@ -253,7 +253,7 @@ input:focus, select:focus, textarea:focus {
 
 /* Auth + sharing (v2) */
 #user-bar { display:flex; align-items:center; gap:10px; }
-/* Community dropdown in the top bar (Following + Find a user), same
+/* Community dropdown in the top bar (Following + Suggested builds + Find a user), same
    hideaway pattern as the account menu: only a button is visible,
    the contents live in a dropdown below it. The panel scrolls if
    the Following list or a user profile gets long. */
@@ -275,8 +275,8 @@ input:focus, select:focus, textarea:focus {
 .community-menu .row .btn { flex:none; }
 .community-tabs { display:flex; gap:8px; margin-bottom:10px; }
 .community-tab {
-  flex:1; background:var(--card); color:var(--text); border:1px solid var(--border);
-  border-radius:12px; padding:10px; cursor:pointer; font-size:15px;
+  flex:1; min-width:0; background:var(--card); color:var(--text); border:1px solid var(--border);
+  border-radius:12px; padding:10px 4px; cursor:pointer; font-size:14px;
 }
 .community-tab:hover { border-color:var(--violet); }
 .community-tab.active {

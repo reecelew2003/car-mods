@@ -11,7 +11,10 @@
 // unguessable share token and a link /share/<token>. Anyone with that
 // link can VIEW that one car (parts + plans) read-only, without signing
 // in. Turning sharing off (or regenerating the token) revokes the old
-// link. There is no public list of other users' cars.
+// link. There is no public (signed-out) list of other users' cars —
+// discovery is signed-in only, via the Suggested builds tab in the
+// Community dropdown (GET /api/suggested-builds), which lists only
+// cars other users currently share.
 //
 // No personal data is seeded. A new account starts with an empty
 // garage — no cars, parts or plans — and adds their own car. No data,
@@ -1531,6 +1534,56 @@ app.get('/api/following', dbRequired, requireAuth, asyncHandler(async (req, res)
     [req.user.id]);
   // Owner email is never included — only @username (or null).
   res.json(rows.map(({ share_token, ...rest }) => ({
+    ...rest,
+    share_path: share_token ? `/share/${share_token}` : null,
+  })));
+}));
+
+// ---- Suggested builds: discover other users' shared builds -------------
+// Signed-in only. Lists shared builds from OTHER users (never the
+// viewer's own cars, never unshared cars), most-followed first, then
+// most recently updated, capped at 20. Only the fields a card needs
+// are returned: car + cover photo, owner's @username, fitted /
+// tracked counts, follower count and the viewer's follow state.
+// Never the owner's email or user_id, never maintenance, never
+// order/tracking refs, never per-part costs. If an owner stops
+// sharing, the WHERE clause drops their build from this list at
+// once (the follow row itself stays, as with Following, and resumes
+// if the car is shared again). Rate-limited like user search (30
+// loads per user per minute) so it cannot be used to scrape the
+// garage. There is no signed-out version of this list.
+const suggestedRate = new Map(); // userId -> [timestamps]
+function suggestedAllowed(userId) {
+  const now = Date.now();
+  const recent = (suggestedRate.get(userId) || []).filter((t) => now - t < 60000);
+  if (recent.length >= 30) return false;
+  recent.push(now);
+  suggestedRate.set(userId, recent);
+  return true;
+}
+
+app.get('/api/suggested-builds', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  if (!suggestedAllowed(req.user.id)) return res.status(429).json({ error: 'Too many requests — please wait a minute and try again.' });
+  const { rows } = await pool.query(
+    `SELECT c.id, c.make, c.model, c.year, c.trim, c.engine_type, c.induction, c.power_ps,
+            c.colour, c.share_token, c.created_at, u.username AS owner_username,
+            ${COVER_PHOTO_SQL},
+            (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id AND p.status = 'fitted') AS fitted_count,
+            (SELECT COUNT(*)::int FROM parts p WHERE p.car_id = c.id) AS parts_count,
+            (SELECT COUNT(*)::int FROM follows f WHERE f.car_id = c.id) AS follower_count,
+            EXISTS (SELECT 1 FROM follows f WHERE f.car_id = c.id AND f.follower_user_id = $1) AS following,
+            (SELECT MAX(updated_at) FROM parts p WHERE p.car_id = c.id) AS latest_activity
+     FROM cars c
+     LEFT JOIN users u ON u.id = c.user_id
+     WHERE c.shared = TRUE AND c.user_id IS NOT NULL AND c.user_id <> $1
+     ORDER BY follower_count DESC,
+              latest_activity DESC NULLS LAST,
+              c.created_at DESC, c.id DESC
+     LIMIT 20`,
+    [req.user.id]);
+  // Owner email / user_id are never selected, so they cannot leak;
+  // only the share path (not the raw token field) is exposed.
+  res.json(rows.map(({ share_token, latest_activity, ...rest }) => ({
     ...rest,
     share_path: share_token ? `/share/${share_token}` : null,
   })));
