@@ -166,6 +166,18 @@
       <p id="group-detail-status" class="muted"></p>
       <h3>Members</h3>
       <div id="group-members"></div>
+      <h3>Announcements</h3>
+      <p class="muted">General announcements from the group admin — news, updates, rules or reminders. Anyone signed in can see them; only the admin can post, edit or delete one.</p>
+      <form id="post-announcement-form" class="form-grid hidden">
+        <input id="announcement-title-input" name="title" placeholder="Announcement title, e.g. New group rules" maxlength="100" required autocomplete="off" class="span2">
+        <textarea id="announcement-body-input" name="body" placeholder="Write your announcement…" maxlength="2000" rows="4" required class="span2"></textarea>
+        <div class="row span2">
+          <button class="btn primary" type="submit" id="post-announcement-btn">Post announcement</button>
+          <button class="btn hidden" type="button" id="cancel-announcement-edit-btn">Cancel edit</button>
+        </div>
+      </form>
+      <p id="announcement-status" class="muted"></p>
+      <div id="group-announcements"></div>
       <h3>Meets</h3>
       <p class="muted">Meet announcements from the group admin — the person who created the group. Anyone signed in can see them; only the admin can post, edit or delete one.</p>
       <form id="post-meet-form" class="form-grid hidden">
@@ -186,7 +198,7 @@
       <div id="group-builds"></div>
       <div id="group-danger-zone" class="danger-zone hidden">
         <h3>Danger zone</h3>
-        <p class="muted">Deleting this group removes all its members and meet announcements. This can’t be undone. Your cars, parts, plans and photos are not affected.</p>
+        <p class="muted">Deleting this group removes all its members, announcements and meet announcements. This can’t be undone. Your cars, parts, plans and photos are not affected.</p>
         <button id="group-delete-btn" class="btn danger" type="button">Delete group</button>
         <p id="group-delete-status" class="muted"></p>
       </div>

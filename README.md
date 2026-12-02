@@ -92,7 +92,7 @@ Car Mods app, rebuilt as standalone deployable code.
   Only the group's admin (the person who created it) can delete
   the group, from the danger zone at the bottom of the group page —
   it needs a second tap to confirm, and it removes the group, its
-  memberships and its meet announcements only; no member's cars,
+  memberships and its announcements and meet announcements only; no member's cars,
   parts, plans, photos or accounts are touched.
   Opening a group shows its members as **@usernames only** (never
   emails) with when they joined, and the shared builds of its
@@ -121,6 +121,21 @@ Car Mods app, rebuilt as standalone deployable code.
   posting, editing and deleting are admin-only, 403 otherwise, and
   posting is limited to 10 meets per user per hour). Endpoints for
   groups themselves:
+- **Group announcements (general announcements).** Alongside meets,
+  the group admin can post plain announcements on the group page —
+  news, updates, rules or reminders, with no date or location: a
+  title (3–100 characters) and a message (up to 2000 characters).
+  The admin can also edit or delete an announcement (delete asks
+  first). Everyone signed in who opens the group — members and
+  non-members alike — can see the announcements, newest first, each
+  showing its title, message, when it was posted, and who posted it
+  (@username). Endpoints: `GET /api/groups/:id/announcements`,
+  `POST /api/groups/:id/announcements`,
+  `PATCH /api/groups/:id/announcements/:announcementId`,
+  `DELETE /api/groups/:id/announcements/:announcementId` (all signed
+  in only; posting, editing and deleting are admin-only, 403
+  otherwise, and posting is limited to 10 announcements per user
+  per hour). Deleting a group also removes its announcements.
   `GET /api/groups`, `POST /api/groups`,
   `GET /api/groups/:id`, `POST /api/groups/:id/join`,
   `POST /api/groups/:id/leave`,
@@ -509,8 +524,8 @@ vehicle, and it never scrapes a reg-check website.
   linked from the **Community** dropdown) and see the group's members
   as @usernames and the shared builds of its members — private cars
   never appear. The group's creator is its admin (shown with an
-  Admin badge) and can post, edit and delete meet announcements on
-  the group page — see "Sign-in and privacy" above.
+  Admin badge) and can post, edit and delete meet announcements and
+  general announcements on the group page — see "Sign-in and privacy" above.
 - **User lookup:** find a user by @username in the **Community** dropdown in the top bar (**Find a user** tab), view their public profile (shared builds only, plus the social links they added), and follow a build from there — see "User lookup" above.
 - **My Profile and social links:** a **My profile** page (account menu, or `/profile`) showing your @username, your shared builds and a preview of your public profile, where you add, edit or remove social links for Instagram, TikTok, YouTube, Facebook, X (Twitter) and a personal Website — handles or full links, normalised server-side to safe https URLs — see "Sign-in and privacy" above. Those links also appear on your shared builds, next to the **Follow this build** button, and on your public profile in user lookup.
 - **Banner:** the top of the site is a hero banner (`public/banner.webp` — a wide dark garage shot of a modified hatchback with an orange/pink glow, matching the site's theme, no text in the image) with the "Car Mods" title and tagline overlaid on it, readable via a dark gradient. It crops sensibly on mobile rather than stretching.
@@ -609,6 +624,8 @@ vehicle, and it never scrapes a reg-check website.
   `DELETE /api/groups/:id` (signed in only — group admin, i.e. the creator, only),
   `GET /api/groups/:id/meets` (signed in only — that group's meet announcements, upcoming first then past),
   `POST /api/groups/:id/meets`, `PATCH /api/groups/:id/meets/:meetId`, `DELETE /api/groups/:id/meets/:meetId` (signed in only — group admin, i.e. the creator, only),
+  `GET /api/groups/:id/announcements` (signed in only — that group's general announcements, newest first),
+  `POST /api/groups/:id/announcements`, `PATCH /api/groups/:id/announcements/:announcementId`, `DELETE /api/groups/:id/announcements/:announcementId` (signed in only — group admin, i.e. the creator, only),
   `GET/POST/DELETE /api/follows/:carId` (signed in only — follow status,
   follow, unfollow a shared build),
   `GET /api/cars/:id/followers` (owner only — who follows your car),

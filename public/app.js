@@ -1273,6 +1273,8 @@ let currentGroupId = null;
 let currentGroup = null; // group detail just loaded (for admin checks on meets)
 let groupMeets = []; // meets for the open group, as returned by the API
 let editingMeetId = null; // id of the meet being edited, or null when posting a new one
+let groupAnnouncements = []; // general announcements for the open group, as returned by the API
+let editingAnnouncementId = null; // id of the announcement being edited, or null when posting a new one
 let groupDeleteArmed = false; // delete button needs a second tap to confirm
 let groupDeleteArmTimer = null;
 
@@ -1370,10 +1372,26 @@ async function loadGroupDetail(groupId) {
           return `<div class="part"><div class="row between"><h4>${m.username ? '@' + esc(m.username) : 'A Car Mods user'}${m.is_admin ? ' <span class="admin-badge">Admin</span>' : ''}</h4><span>${joined ? 'Joined ' + esc(joined) : ''}</span></div></div>`;
         }).join('')
       : '<p class="muted">No members yet.</p>';
+    // Announcements: the post form is only for the group admin
+    // (the creator). Everyone signed in can see them, members and
+    // non-members alike, newest first.
+    currentGroup = g;
+    editingAnnouncementId = null;
+    const announcementForm = $('#post-announcement-form');
+    if (announcementForm) {
+      announcementForm.classList.toggle('hidden', !g.is_group_admin);
+      announcementForm.reset();
+    }
+    const postAnnouncementBtn = $('#post-announcement-btn');
+    if (postAnnouncementBtn) postAnnouncementBtn.textContent = 'Post announcement';
+    const cancelAnnouncementEditBtn = $('#cancel-announcement-edit-btn');
+    if (cancelAnnouncementEditBtn) cancelAnnouncementEditBtn.classList.add('hidden');
+    const announcementStatus = $('#announcement-status');
+    if (announcementStatus) announcementStatus.textContent = '';
+    loadAnnouncements(groupId);
     // Meets: the post form is only for the group admin (the creator).
     // Everyone signed in can see the announcements, members and
     // non-members alike.
-    currentGroup = g;
     editingMeetId = null;
     const meetForm = $('#post-meet-form');
     if (meetForm) {
@@ -1517,6 +1535,109 @@ async function loadMeets(groupId) {
   }
 }
 
+// ---- Group announcements (general announcements, admin only) --
+// Same pattern as meets: the group admin is the group's creator —
+// the server enforces that, this page only decides whether to show
+// the post form and the Edit/Delete buttons. Announcements come back
+// newest first, with the time they were posted.
+async function loadAnnouncements(groupId) {
+  const box = $('#group-announcements');
+  if (!box) return;
+  box.innerHTML = '<p class="muted">Loading…</p>';
+  try {
+    const announcements = await api('/api/groups/' + groupId + '/announcements');
+    groupAnnouncements = announcements;
+    if (!announcements.length) {
+      box.innerHTML = '<p class="muted">No announcements yet.</p>';
+      return;
+    }
+    box.innerHTML = announcements.map((a) => {
+      const posted = a.created_at ? new Date(a.created_at).toLocaleString('en-GB', {
+        weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit',
+      }) : '';
+      return `<div class="part announcement-card">
+        <div class="row between"><h4>${esc(a.title)}</h4><span>${esc(posted)}</span></div>
+        <div class="announcement-body">${esc(a.body)}</div>
+        <div class="meta">Posted by ${a.posted_by_username ? '@' + esc(a.posted_by_username) : 'a Car Mods user'}</div>
+        ${currentGroup && currentGroup.is_group_admin ? `<div class="row">
+          <button class="btn small" data-announcement-edit="${a.id}" type="button">Edit</button>
+          <button class="btn small danger" data-announcement-delete="${a.id}" type="button">Delete</button>
+        </div>` : ''}
+      </div>`;
+    }).join('');
+    box.querySelectorAll('[data-announcement-edit]').forEach((btn) => {
+      btn.onclick = () => {
+        const announcement = groupAnnouncements.find((a) => a.id === Number(btn.dataset.announcementEdit));
+        if (!announcement) return;
+        editingAnnouncementId = announcement.id;
+        $('#announcement-title-input').value = announcement.title;
+        $('#announcement-body-input').value = announcement.body;
+        const postBtn = $('#post-announcement-btn');
+        if (postBtn) postBtn.textContent = 'Save changes';
+        const cancelBtn = $('#cancel-announcement-edit-btn');
+        if (cancelBtn) cancelBtn.classList.remove('hidden');
+        const status = $('#announcement-status');
+        if (status) status.textContent = 'Editing “' + announcement.title + '” — save to keep your changes.';
+        $('#post-announcement-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      };
+    });
+    box.querySelectorAll('[data-announcement-delete]').forEach((btn) => {
+      btn.onclick = async () => {
+        const announcement = groupAnnouncements.find((a) => a.id === Number(btn.dataset.announcementDelete));
+        if (!announcement) return;
+        if (!window.confirm(`Delete the announcement “${announcement.title}”? This can’t be undone.`)) return;
+        try {
+          await api('/api/groups/' + groupId + '/announcements/' + announcement.id, 'DELETE');
+          const status = $('#announcement-status');
+          if (status) status.textContent = 'Announcement deleted.';
+          loadAnnouncements(groupId);
+        } catch (e) { alert(e.message); }
+      };
+    });
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Announcements could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
+function resetAnnouncementForm() {
+  editingAnnouncementId = null;
+  const form = $('#post-announcement-form');
+  if (form) form.reset();
+  const postBtn = $('#post-announcement-btn');
+  if (postBtn) postBtn.textContent = 'Post announcement';
+  const cancelBtn = $('#cancel-announcement-edit-btn');
+  if (cancelBtn) cancelBtn.classList.add('hidden');
+}
+
+$('#post-announcement-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!currentGroupId) return;
+  const status = $('#announcement-status');
+  const body = {
+    title: $('#announcement-title-input').value.trim(),
+    body: $('#announcement-body-input').value.trim(),
+  };
+  try {
+    if (editingAnnouncementId) {
+      await api('/api/groups/' + currentGroupId + '/announcements/' + editingAnnouncementId, 'PATCH', body);
+      if (status) status.textContent = 'Announcement updated.';
+    } else {
+      await api('/api/groups/' + currentGroupId + '/announcements', 'POST', body);
+      if (status) status.textContent = 'Announcement posted.';
+    }
+    resetAnnouncementForm();
+    loadAnnouncements(currentGroupId);
+  } catch (err) {
+    if (status) status.textContent = err.message;
+  }
+});
+$('#cancel-announcement-edit-btn').onclick = () => {
+  resetAnnouncementForm();
+  const status = $('#announcement-status');
+  if (status) status.textContent = '';
+};
+
 function resetGroupDeleteArm() {
   groupDeleteArmed = false;
   if (groupDeleteArmTimer) { clearTimeout(groupDeleteArmTimer); groupDeleteArmTimer = null; }
@@ -1536,7 +1657,7 @@ $('#group-delete-btn').onclick = async () => {
   if (!groupDeleteArmed) {
     groupDeleteArmed = true;
     if (btn) btn.textContent = 'Tap again to delete this group';
-    if (status) status.textContent = 'Delete this group? This will remove all members and meet announcements. This can’t be undone.';
+    if (status) status.textContent = 'Delete this group? This will remove all members, announcements and meet announcements. This can’t be undone.';
     groupDeleteArmTimer = setTimeout(resetGroupDeleteArm, 10000);
     return;
   }

@@ -307,6 +307,16 @@ async function initDb() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_group_meets_group_id ON group_meets(group_id);
+    CREATE TABLE IF NOT EXISTS group_announcements (
+      id SERIAL PRIMARY KEY,
+      group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_announcements_group_id ON group_announcements(group_id);
     CREATE TABLE IF NOT EXISTS parts (
       id SERIAL PRIMARY KEY,
       car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
@@ -1664,13 +1674,14 @@ app.get('/api/suggested-builds', dbRequired, requireAuth, asyncHandler(async (re
 // Group admin: the group's creator (created_by) is its admin —
 // there is no promotion to admin and no separate admin role.
 // Only the creator can post, edit or delete meet announcements
-// (group_meets) for that group; every signed-in user who opens the
-// group can see them, members and non-members alike. Past meets
-// stay listed, after the upcoming ones, marked as past. Only the
+// (group_meets) and general announcements (group_announcements)
+// for that group; every signed-in user who opens the group can
+// see them, members and non-members alike. Past meets stay
+// listed, after the upcoming ones, marked as past. Only the
 // creator can delete the group itself (DELETE /api/groups/:id,
-// below): that removes the group, its memberships and its meets,
-// and nothing else — no member's cars, parts, plans, photos,
-// follows or accounts are touched.
+// below): that removes the group, its memberships and its meets
+// and announcements, and nothing else — no member's cars, parts,
+// plans, photos, follows or accounts are touched.
 const groupCreateRate = new Map(); // userId -> [timestamps]
 function groupCreateAllowed(userId) {
   const now = Date.now();
@@ -1755,6 +1766,39 @@ function meetCreateAllowed(userId) {
   if (recent.length >= 10) return false;
   recent.push(now);
   meetCreateRate.set(userId, recent);
+  return true;
+}
+// General announcement validation: same title rule as a meet
+// (3–100 characters, so cards stay readable), and a message body
+// is required, up to 2000 characters. No date or location — an
+// announcement is timestamped with when it was posted.
+function parseAnnouncementTitle(v) {
+  return parseMeetTitle(v);
+}
+function parseAnnouncementBody(v) {
+  if (v === '' || v === null || v === undefined) return undefined;
+  const body = String(v).trim();
+  if (body.length < 1 || body.length > 2000) return undefined;
+  return body;
+}
+function announcementJson(row) {
+  return {
+    id: row.id,
+    group_id: row.group_id,
+    title: row.title,
+    body: row.body,
+    posted_by_username: row.posted_by_username || null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+const announcementCreateRate = new Map(); // userId -> [timestamps]
+function announcementCreateAllowed(userId) {
+  const now = Date.now();
+  const recent = (announcementCreateRate.get(userId) || []).filter((t) => now - t < 3600 * 1000);
+  if (recent.length >= 10) return false;
+  recent.push(now);
+  announcementCreateRate.set(userId, recent);
   return true;
 }
 const GROUP_BUILD_SELECT = `
@@ -1883,14 +1927,16 @@ app.delete('/api/groups/:id', dbRequired, requireAuth, asyncHandler(async (req, 
   if (!group) return res.status(404).json({ error: 'Group not found.' });
   if (!isGroupAdmin(group, req.user.id)) return res.status(403).json({ error: 'Only the group admin (the person who created the group) can delete the group.' });
   // Delete in one transaction: the group, its memberships and its
-  // meet announcements. group_members and group_meets also have
-  // ON DELETE CASCADE on group_id, so this is belt and braces —
-  // nothing else (cars, parts, plans, photos, follows, users) is
-  // touched, and no orphaned group rows can be left behind.
+  // meet and general announcements. group_members, group_meets and
+  // group_announcements also have ON DELETE CASCADE on group_id,
+  // so this is belt and braces — nothing else (cars, parts, plans,
+  // photos, follows, users) is touched, and no orphaned group
+  // rows can be left behind.
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query('DELETE FROM group_meets WHERE group_id = $1', [groupId]);
+    await client.query('DELETE FROM group_announcements WHERE group_id = $1', [groupId]);
     await client.query('DELETE FROM group_members WHERE group_id = $1', [groupId]);
     const { rowCount } = await client.query('DELETE FROM groups WHERE id = $1', [groupId]);
     await client.query('COMMIT');
@@ -1983,6 +2029,83 @@ app.delete('/api/groups/:id/meets/:meetId', dbRequired, requireAuth, asyncHandle
     'DELETE FROM group_meets WHERE id = $1 AND group_id = $2', [meetId, groupId]);
   if (!rowCount) return res.status(404).json({ error: 'Meet not found.' });
   res.json({ deleted: true, id: meetId });
+}));
+
+// ---- Group announcements (general announcements, admin only) ----
+// Same admin rule and access pattern as meets: only the group's
+// creator can post, edit or delete one; every signed-in user who
+// opens the group can see them, members and non-members alike,
+// newest first. A general announcement is a title and a message —
+// no date or location, just the time it was posted.
+app.get('/api/groups/:id/announcements', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  if (!groupId) return res.status(404).json({ error: 'Group not found.' });
+  if (!(await groupById(groupId))) return res.status(404).json({ error: 'Group not found.' });
+  const { rows } = await pool.query(
+    `SELECT ga.id, ga.group_id, ga.title, ga.body,
+            ga.created_at, ga.updated_at, u.username AS posted_by_username
+     FROM group_announcements ga LEFT JOIN users u ON u.id = ga.created_by
+     WHERE ga.group_id = $1
+     ORDER BY ga.created_at DESC, ga.id DESC`,
+    [groupId]);
+  res.json(rows.map(announcementJson));
+}));
+
+app.post('/api/groups/:id/announcements', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  if (!groupId) return res.status(404).json({ error: 'Group not found.' });
+  const group = await groupById(groupId);
+  if (!group) return res.status(404).json({ error: 'Group not found.' });
+  if (!isGroupAdmin(group, req.user.id)) return res.status(403).json({ error: 'Only the group admin (the person who created the group) can post an announcement.' });
+  const body = req.body || {};
+  const title = parseAnnouncementTitle(body.title);
+  if (title === undefined) return res.status(400).json({ error: 'Give the announcement a title between 3 and 100 characters.' });
+  const announcementBody = parseAnnouncementBody(body.body);
+  if (announcementBody === undefined) return res.status(400).json({ error: 'Write a message for the announcement (up to 2000 characters).' });
+  if (!announcementCreateAllowed(req.user.id)) return res.status(429).json({ error: 'Too many announcements posted — please wait a while and try again.' });
+  const { rows } = await pool.query(
+    `INSERT INTO group_announcements (group_id, created_by, title, body)
+     VALUES ($1, $2, $3, $4)
+     RETURNING id, group_id, title, body, created_at, updated_at`,
+    [groupId, req.user.id, title, announcementBody]);
+  res.status(201).json(announcementJson({ ...rows[0], posted_by_username: req.user.username || null }));
+}));
+
+app.patch('/api/groups/:id/announcements/:announcementId', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  const announcementId = Number(req.params.announcementId);
+  if (!groupId || !announcementId) return res.status(404).json({ error: 'Announcement not found.' });
+  const group = await groupById(groupId);
+  if (!group) return res.status(404).json({ error: 'Group not found.' });
+  if (!isGroupAdmin(group, req.user.id)) return res.status(403).json({ error: 'Only the group admin (the person who created the group) can edit an announcement.' });
+  const { rows } = await pool.query(
+    'SELECT * FROM group_announcements WHERE id = $1 AND group_id = $2', [announcementId, groupId]);
+  if (!rows[0]) return res.status(404).json({ error: 'Announcement not found.' });
+  const existing = rows[0];
+  const body = req.body || {};
+  const title = body.title === undefined ? existing.title : parseAnnouncementTitle(body.title);
+  if (title === undefined) return res.status(400).json({ error: 'Give the announcement a title between 3 and 100 characters.' });
+  const announcementBody = body.body === undefined ? existing.body : parseAnnouncementBody(body.body);
+  if (announcementBody === undefined) return res.status(400).json({ error: 'Write a message for the announcement (up to 2000 characters).' });
+  const { rows: updated } = await pool.query(
+    `UPDATE group_announcements SET title = $1, body = $2, updated_at = NOW()
+     WHERE id = $3 AND group_id = $4
+     RETURNING id, group_id, title, body, created_at, updated_at`,
+    [title, announcementBody, announcementId, groupId]);
+  res.json(announcementJson({ ...updated[0], posted_by_username: req.user.username || null }));
+}));
+
+app.delete('/api/groups/:id/announcements/:announcementId', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  const announcementId = Number(req.params.announcementId);
+  if (!groupId || !announcementId) return res.status(404).json({ error: 'Announcement not found.' });
+  const group = await groupById(groupId);
+  if (!group) return res.status(404).json({ error: 'Group not found.' });
+  if (!isGroupAdmin(group, req.user.id)) return res.status(403).json({ error: 'Only the group admin (the person who created the group) can delete an announcement.' });
+  const { rowCount } = await pool.query(
+    'DELETE FROM group_announcements WHERE id = $1 AND group_id = $2', [announcementId, groupId]);
+  if (!rowCount) return res.status(404).json({ error: 'Announcement not found.' });
+  res.json({ deleted: true, id: announcementId });
 }));
 
 app.get('/api/follows/:carId', dbRequired, requireAuth, asyncHandler(async (req, res) => {
