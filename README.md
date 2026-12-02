@@ -27,7 +27,14 @@ Car Mods app, rebuilt as standalone deployable code.
   the link can **view** that one car, its parts and plans, read-only,
   without signing in. They cannot edit anything, and they cannot see
   your other cars. **Stop sharing** (or **New link**) turns the old link
-  off immediately. Order and tracking refs are withheld from shared
+  off immediately. Builds are private by default, and the garage says
+  so: while you have no shared builds, a notice at the top of the
+  garage reads "Your builds are private by default. Share a build if
+  you want other people to see it — shared builds show up in
+  Suggested builds, in your groups, and for your followers." It goes
+  away once you share at least one build, and an unshared car's Share
+  panel says the same in short ("This build is private — share it if
+  you want other people to see it."). Order and tracking refs are withheld from shared
   views. Maintenance records are never shown on shared views at all —
   no costs, garages or service history leak through a share link.
   Comments are the one thing a visitor can add to a shared build:

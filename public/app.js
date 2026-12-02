@@ -999,6 +999,13 @@ function renderCars() {
   });
   $('#empty-state').classList.toggle('hidden', cars.length > 0);
   $('#car-detail').classList.toggle('hidden', !selectedCarId);
+  // Share-your-build notice: shown at the top of the garage only
+  // while the user has cars but none of them shared — once they
+  // share at least one build it goes away on its own, so it never
+  // nags someone who already shares. No dismiss button: the
+  // zero-shared-builds rule is the whole logic.
+  const shareNotice = $('#share-notice');
+  if (shareNotice) shareNotice.classList.toggle('hidden', !(cars.length > 0 && !cars.some((c) => c.shared)));
 }
 
 async function loadSelected() {
@@ -1226,7 +1233,7 @@ async function loadSuggested() {
   try {
     const list = await api('/api/suggested-builds');
     if (!list.length) {
-      box.innerHTML = '<p class="muted">No suggested builds yet — share a build to be discovered here.</p>';
+      box.innerHTML = '<p class="muted">No suggested builds yet — share a build to be discovered here. Only builds the owner has shared appear here.</p>';
       return;
     }
     box.innerHTML = list.map((b) => {
@@ -1420,7 +1427,7 @@ async function loadGroupDetail(groupId) {
     loadMeets(groupId);
     const buildsBox = $('#group-builds');
     if (!g.shared_builds.length) {
-      buildsBox.innerHTML = '<p class="muted">No shared builds in this group yet — share a build to show it here.</p>';
+      buildsBox.innerHTML = '<p class="muted">No shared builds in this group yet — share a build to show it here. Only builds the owner has shared appear here.</p>';
     } else {
       buildsBox.innerHTML = g.shared_builds.map((b) => {
         const title = [b.year, b.make, b.model, b.trim].filter(Boolean).join(' ');
@@ -2247,6 +2254,7 @@ $('#start-sharing').onclick = async () => {
     const car = cars.find((c) => c.id === selectedCarId);
     Object.assign(car, updated);
     renderSharePanel(car);
+    renderCars(); // refresh the garage share notice (now at least one shared)
   } catch (e) { alert(e.message); }
 };
 $('#stop-sharing').onclick = async () => {
@@ -2256,6 +2264,7 @@ $('#stop-sharing').onclick = async () => {
     const car = cars.find((c) => c.id === selectedCarId);
     car.shared = false; car.share_token = null;
     renderSharePanel(car);
+    renderCars(); // refresh the garage share notice (may reappear)
   } catch (e) { alert(e.message); }
 };
 $('#regenerate-share-link').onclick = async () => {
