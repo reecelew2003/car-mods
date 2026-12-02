@@ -653,6 +653,9 @@ function setAuthMode(mode) {
   $('#auth-toggle').textContent = mode === 'signup'
     ? 'Already have an account? Log in'
     : 'No account yet? Create one';
+  // "Keep me logged in" is a log-in choice only — new accounts stay
+  // logged in for 30 days either way, so hide it when signing up.
+  $('#remember-row').classList.toggle('hidden', mode !== 'login');
   $('#auth-error').classList.add('hidden');
 }
 function showApp(user) {
@@ -883,6 +886,12 @@ $('#auth-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const body = Object.fromEntries(f.entries());
+  // The "Keep me logged in" checkbox: send it as a real boolean on
+  // log-in (a ticked box comes through as "on", an unticked one is
+  // absent from the form data). Sign-up ignores it — new accounts
+  // stay logged in for 30 days.
+  if (authMode === 'login') body.remember = !!document.getElementById('remember-me').checked;
+  else delete body.remember;
   $('#auth-error').classList.add('hidden');
   try {
     const user = await api(authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login', 'POST', body);

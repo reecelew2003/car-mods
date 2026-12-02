@@ -83,6 +83,10 @@
     <form id="auth-form" class="form-grid">
       <input name="email" type="email" placeholder="Email" required autocomplete="email">
       <input name="password" type="password" placeholder="Password (at least 8 characters)" required autocomplete="current-password" minlength="8">
+      <label id="remember-row" class="remember-row span2" for="remember-me">
+        <input id="remember-me" name="remember" type="checkbox" checked>
+        <span>Keep me logged in <span class="muted">— stay signed in for 30 days. Untick to sign out when you close the browser.</span></span>
+      </label>
       <button class="btn primary span2" type="submit" id="auth-submit">Log in</button>
     </form>
     <p id="auth-error" class="error hidden"></p>

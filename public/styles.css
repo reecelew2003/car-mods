@@ -365,4 +365,9 @@ input:focus, select:focus, textarea:focus {
 }
 #share-link { width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box; }
 #auth-form input { padding:12px; }
+/* "Keep me logged in" row on the sign-in form — a proper tap target
+   on iPhone, with the checkbox sized for a finger, not the text
+   inputs' padding. */
+#auth-form .remember-row { display:flex; align-items:flex-start; gap:10px; padding:6px 2px; cursor:pointer; font-size:14px; line-height:1.4; }
+#auth-form .remember-row input[type="checkbox"] { flex:none; width:20px; height:20px; min-width:20px; padding:0; margin:2px 0 0; accent-color:#f59e0b; cursor:pointer; }
 #auth-view { border-top:3px solid transparent; border-image:var(--grad) 1; }

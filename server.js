@@ -508,6 +508,11 @@ const MAINTENANCE_TYPES = ['Oil change', 'Interim service', 'Full service', 'MOT
 // anything else; the server stores whatever text was sent.
 const OIL_GRADES = ['0W-20', '0W-30', '0W-40', '5W-20', '5W-30', '5W-40', '10W-30', '10W-40', '15W-40'];
 const SESSION_DAYS = 30;
+// A short (not remembered) session: the browser cookie has no long
+// expiry, so it ends when the browser/tab is closed, and the
+// server-side session expires after this many hours at most, so a
+// stolen token does not linger.
+const SHORT_SESSION_HOURS = 24;
 
 // ---- Sessions / cookies ---------------------------------------------------
 // Cookie value is "<sessionId>.<rawToken>"; only the sha256 of the raw
@@ -521,16 +526,25 @@ function parseSessionCookie(req) {
   return { sessionId: parts[0], token: parts[1] };
 }
 
-function setSessionCookie(res, req, sessionId, token) {
+// remember = true (default): a 30-day session, kept in a cookie
+// with a 30-day Max-Age ("Keep me logged in"). remember = false: a
+// short session — the cookie has no Max-Age, so it is a session
+// cookie that ends when the browser/tab is closed, and the
+// server-side row expires after SHORT_SESSION_HOURS. Either way the
+// cookie is httpOnly, Secure on https, SameSite=Lax, and the
+// session check (loadSession) only ever honours the stored
+// expires_at, so sessions issued before this option existed keep
+// working until their stored expiry.
+function setSessionCookie(res, req, sessionId, token, remember = true) {
   const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
   const value = `${sessionId}.${token}`;
   const attrs = [
     `cm_session=${encodeURIComponent(value)}`,
     'HttpOnly',
     'Path=/',
-    `Max-Age=${SESSION_DAYS * 24 * 3600}`,
     'SameSite=Lax',
   ];
+  if (remember) attrs.push(`Max-Age=${SESSION_DAYS * 24 * 3600}`);
   if (secure) attrs.push('Secure');
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -539,14 +553,16 @@ function clearSessionCookie(res) {
   res.setHeader('Set-Cookie', 'cm_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax');
 }
 
-async function createSession(res, req, userId) {
+async function createSession(res, req, userId, remember = true) {
   const token = crypto.randomBytes(32).toString('hex');
+  const amount = remember ? SESSION_DAYS : SHORT_SESSION_HOURS;
+  const unit = remember ? 'days' : 'hours';
   const { rows } = await pool.query(
     `INSERT INTO sessions (user_id, token_hash, expires_at)
-     VALUES ($1, $2, NOW() + ($3 || ' days')::interval) RETURNING id`,
-    [userId, sha256(token), String(SESSION_DAYS)]
+     VALUES ($1, $2, NOW() + ($3 || ' ' || $4)::interval) RETURNING id`,
+    [userId, sha256(token), String(amount), unit]
   );
-  setSessionCookie(res, req, rows[0].id, token);
+  setSessionCookie(res, req, rows[0].id, token, remember);
 }
 
 // Attaches req.user when a valid, unexpired session cookie is present.
@@ -1332,7 +1348,7 @@ app.post('/api/auth/signup', dbRequired, asyncHandler(async (req, res) => {
 }));
 
 app.post('/api/auth/login', dbRequired, asyncHandler(async (req, res) => {
-  const { email, password } = req.body || {};
+  const { email, password, remember } = req.body || {};
   if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' });
   const cleanEmail = String(email).trim().toLowerCase();
   const { rows } = await pool.query('SELECT * FROM users WHERE email = $1', [cleanEmail]);
@@ -1342,7 +1358,15 @@ app.post('/api/auth/login', dbRequired, asyncHandler(async (req, res) => {
   if (!user || !(await bcrypt.compare(String(password), user.password_hash))) {
     return res.status(401).json({ error: 'Email or password is incorrect.' });
   }
-  await createSession(res, req, user.id);
+  // "Keep me logged in" — ticked (the default) means a 30-day
+  // session; unticked means a short session that ends when the
+  // browser is closed (24 hours at most server-side). A missing
+  // `remember` (older clients) means keep-logged-in, so existing
+  // behaviour is unchanged.
+  const keepLoggedIn = remember === undefined || remember === null
+    ? true
+    : !(remember === false || remember === 0 || remember === 'false' || remember === '0');
+  await createSession(res, req, user.id, keepLoggedIn);
   res.json({ id: user.id, email: user.email, username: user.username || null, socials: cleanStoredSocials(user.social_links), is_admin: isAdminUser(user) });
 }));
 

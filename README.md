@@ -9,10 +9,19 @@ Car Mods app, rebuilt as standalone deployable code.
 - **Private by default.** Every visitor must sign up / log in with an
   email and password (passwords are hashed with bcrypt; sessions are
   random tokens stored hashed in the database and sent as an httpOnly
-  cookie, valid for 30 days). A signed-in user sees **only their own
+  cookie). A signed-in user sees **only their own
   garage** — their cars, parts and plans. Unauthenticated visitors see
   nothing except the log-in / sign-up page: no cars, parts, plans,
   prices or example data from anyone else.
+- **Keep me logged in.** The log-in form has a **Keep me logged in**
+  checkbox, ticked by default. Ticked, you stay signed in for 30 days
+  (the cookie and the server-side session both last 30 days). Unticked,
+  the session ends when you close the browser — and the server-side
+  session expires after 24 hours at most, so it never lingers. Log out
+  always ends the session straight away, either way. Sessions created
+  before this option existed keep working until their stored expiry.
+  New accounts stay logged in for 30 days when they sign up; the
+  checkbox only appears on log-in.
 - **Sharing one car.** On a car, use **Share car** to turn sharing on.
   That generates an unguessable link (`/share/<token>`) — anyone with
   the link can **view** that one car, its parts and plans, read-only,
