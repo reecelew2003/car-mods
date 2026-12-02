@@ -446,3 +446,11 @@ a.community-tab {
 .spot-popup .muted { color:#4b5563; }
 .spot-photo { display:block; max-width:100%; max-height:260px; border-radius:10px; margin:8px 0; }
 @media (max-width:640px) { #photo-map { height:340px; } }
+/* Community Gallery (/gallery): grid of the same photo spots as the map */
+.gallery-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:12px; margin-top:10px; }
+.gallery-tile { margin:0; border:1px solid var(--border); border-radius:12px; overflow:hidden; background:#151830; cursor:pointer; }
+.gallery-tile img { display:block; width:100%; height:200px; object-fit:cover; }
+.gallery-tile figcaption { font-size:14px; font-weight:600; padding:8px 10px 0; }
+.gallery-tile .gallery-meta { font-size:12px; color:var(--muted); padding:4px 10px 10px; }
+.photo-lightbox-inner .row { gap:8px; margin-top:10px; }
+@media (max-width:640px) { .gallery-grid { grid-template-columns:repeat(2,1fr); gap:8px; } .gallery-tile img { height:140px; } }

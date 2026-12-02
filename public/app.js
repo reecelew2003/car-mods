@@ -641,6 +641,7 @@ function showAuth() {
   $('#profile-view').classList.add('hidden');
   $('#groups-view').classList.add('hidden');
   $('#map-view').classList.add('hidden');
+  $('#gallery-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   closeUserMenu();
   closeCommunityMenu();
@@ -668,6 +669,7 @@ function showApp(user) {
   $('#profile-view').classList.add('hidden');
   $('#groups-view').classList.add('hidden');
   $('#map-view').classList.add('hidden');
+  $('#gallery-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -1068,6 +1070,10 @@ function openPhotoLightbox(url, caption) {
   if (!box || !img) { window.open(url, '_blank'); return; }
   img.src = url;
   $('#photo-lightbox-caption').textContent = caption || '';
+  const meta = $('#photo-lightbox-meta');
+  if (meta) meta.textContent = '';
+  const actions = $('#photo-lightbox-actions');
+  if (actions) actions.innerHTML = '';
   box.classList.remove('hidden');
 }
 function closePhotoLightbox() {
@@ -1301,6 +1307,7 @@ function showGroupsView(user, groupId) {
   $('#app-view').classList.add('hidden');
   $('#profile-view').classList.add('hidden');
   $('#map-view').classList.add('hidden');
+  $('#gallery-view').classList.add('hidden');
   $('#groups-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -1937,6 +1944,7 @@ function showMapView(user) {
   $('#app-view').classList.add('hidden');
   $('#profile-view').classList.add('hidden');
   $('#groups-view').classList.add('hidden');
+  $('#gallery-view').classList.add('hidden');
   $('#map-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -1989,16 +1997,20 @@ function initPhotoMap() {
 }
 
 async function loadSpotCars() {
-  const select = $('#spot-car-select');
-  if (!select) return;
+  // Fills the car dropdown on both the Photo map and Gallery post
+  // forms — the same spots, the same cars.
+  const selects = [$('#spot-car-select'), $('#gallery-car-select')].filter(Boolean);
+  if (!selects.length) return;
   try {
     const list = await api('/api/cars');
-    const current = select.value;
-    select.innerHTML = '<option value="">No car — just the photo</option>' + list.map((c) => {
-      const label = [c.year, c.make, c.model, c.trim].filter(Boolean).join(' ');
-      return `<option value="${c.id}">${esc(label)}</option>`;
-    }).join('');
-    select.value = current;
+    for (const select of selects) {
+      const current = select.value;
+      select.innerHTML = '<option value="">No car — just the photo</option>' + list.map((c) => {
+        const label = [c.year, c.make, c.model, c.trim].filter(Boolean).join(' ');
+        return `<option value="${c.id}">${esc(label)}</option>`;
+      }).join('');
+      select.value = current;
+    }
   } catch (e) {
     // The car dropdown is optional — posting still works without it.
   }
@@ -2019,7 +2031,10 @@ function renderPhotoSpots() {
   const box = $('#photo-spots-list');
   if (photoMapMarkers) {
     photoMapMarkers.clearLayers();
+    // Only spots with a pin go on the map — spots posted from the
+    // Gallery may have no location at all.
     for (const spot of photoSpots) {
+      if (spot.lat === null || spot.lat === undefined || spot.lng === null || spot.lng === undefined) continue;
       const marker = L.marker([spot.lat, spot.lng]);
       marker.bindPopup(spotPopupHtml(spot));
       photoMapMarkers.addLayer(marker);
@@ -2036,9 +2051,9 @@ function renderPhotoSpots() {
     return `<div class="part">
       <div class="row between"><h4>${spot.caption ? esc(spot.caption) : 'Photo spot'}</h4><span>${esc(when)}</span></div>
       <img class="spot-photo" src="${esc(spot.photo_url)}" alt="${esc(spot.caption || 'Photo spot')}">
-      <div class="meta">By ${esc(who)}${spot.car_label ? ' · ' + esc(spot.car_label) : ''} · ${Number(spot.lat).toFixed(4)}, ${Number(spot.lng).toFixed(4)}</div>
+      <div class="meta">By ${esc(who)}${spot.car_label ? ' · ' + esc(spot.car_label) : ''}${spot.lat !== null && spot.lat !== undefined && spot.lng !== null && spot.lng !== undefined ? ' · ' + Number(spot.lat).toFixed(4) + ', ' + Number(spot.lng).toFixed(4) : ' · No location pinned'}</div>
       <div class="row">
-        <button class="btn small" data-spot-show="${spot.id}" type="button">Show on map</button>
+        ${spot.lat !== null && spot.lat !== undefined && spot.lng !== null && spot.lng !== undefined ? `<button class="btn small" data-spot-show="${spot.id}" type="button">Show on map</button>` : ''}
         ${spot.can_delete ? `<button class="btn small danger" data-spot-del="${spot.id}" type="button">Delete spot</button>` : ''}
       </div>
     </div>`;
@@ -2076,6 +2091,8 @@ async function deletePhotoSpot(spotId) {
   try {
     await api('/api/photo-spots/' + spotId, 'DELETE');
     loadPhotoSpots();
+    // Keep the Gallery grid in step too when it is the page in use.
+    if (!$('#gallery-view').classList.contains('hidden')) loadGallerySpots();
   } catch (e) { alert(e.message); }
 }
 
@@ -2111,6 +2128,138 @@ $('#post-spot-form').addEventListener('submit', async (e) => {
   }
 });
 
+// ---- Gallery (/gallery, a separate page) ------------------------------
+// The same photo spots as the Photo map, shown as a photo grid,
+// newest first — no second photo table, no second post flow. Posting
+// from the Gallery uses the same POST /api/photo-spots endpoint;
+// a location is optional there, so a Gallery spot with no pin shows
+// in the grid but has no pin on the map. Tapping a tile opens it
+// larger in the lightbox with the photographer, car and date, a link
+// to the linked car when that car is shared, and a Delete button
+// when the viewer may delete it.
+function showGalleryView(user) {
+  currentUser = user;
+  $('#auth-view').classList.add('hidden');
+  $('#share-view').classList.add('hidden');
+  $('#admin-view').classList.add('hidden');
+  $('#app-view').classList.add('hidden');
+  $('#profile-view').classList.add('hidden');
+  $('#groups-view').classList.add('hidden');
+  $('#map-view').classList.add('hidden');
+  $('#gallery-view').classList.remove('hidden');
+  $('#user-bar').classList.remove('hidden');
+  setUserIdentity(user);
+  closeUserMenu();
+  closeCommunityMenu();
+  $('#admin-link').classList.toggle('hidden', !user.is_admin);
+  loadSpotCars();
+  loadGallerySpots();
+}
+
+function openGalleryLightbox(spot) {
+  const box = $('#photo-lightbox');
+  const img = $('#photo-lightbox-img');
+  if (!box || !img) { window.open(spot.photo_url, '_blank'); return; }
+  img.src = spot.photo_url;
+  $('#photo-lightbox-caption').textContent = spot.caption || '';
+  const who = spot.posted_by_username ? '@' + spot.posted_by_username : 'a Car Mods user';
+  const when = spot.created_at ? new Date(spot.created_at).toLocaleDateString('en-GB') : '';
+  const meta = $('#photo-lightbox-meta');
+  if (meta) meta.textContent = `By ${who}${when ? ' · ' + when : ''}${spot.car_label ? ' · ' + spot.car_label : ''}`;
+  const actions = $('#photo-lightbox-actions');
+  if (actions) {
+    actions.innerHTML = '';
+    if (spot.car_share_path) {
+      const link = document.createElement('a');
+      link.className = 'btn';
+      link.href = spot.car_share_path;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Open shared build';
+      actions.appendChild(link);
+    }
+    if (spot.can_delete) {
+      const del = document.createElement('button');
+      del.className = 'btn danger';
+      del.type = 'button';
+      del.textContent = 'Delete photo';
+      del.onclick = () => {
+        closePhotoLightbox();
+        deletePhotoSpot(spot.id);
+      };
+      actions.appendChild(del);
+    }
+  }
+  box.classList.remove('hidden');
+}
+
+function renderGallery() {
+  const grid = $('#gallery-grid');
+  if (!grid) return;
+  if (!photoSpots.length) {
+    grid.innerHTML = '<p class="muted">No photos shared yet — share the first one above.</p>';
+    return;
+  }
+  grid.innerHTML = photoSpots.map((spot) => {
+    const who = spot.posted_by_username ? '@' + spot.posted_by_username : 'a Car Mods user';
+    const when = spot.created_at ? new Date(spot.created_at).toLocaleDateString('en-GB') : '';
+    return `<figure class="gallery-tile" data-gallery-spot="${spot.id}">
+      <img src="${esc(spot.photo_url)}" alt="${esc(spot.caption || 'Shared photo')}" loading="lazy">
+      ${spot.caption ? `<figcaption>${esc(spot.caption)}</figcaption>` : ''}
+      <div class="gallery-meta">By ${esc(who)}${when ? ' · ' + esc(when) : ''}${spot.car_label ? '<br>' + esc(spot.car_label) : ''}</div>
+    </figure>`;
+  }).join('');
+  grid.querySelectorAll('[data-gallery-spot]').forEach((tile) => {
+    tile.onclick = () => {
+      const spot = photoSpots.find((s) => s.id === Number(tile.dataset.gallerySpot));
+      if (spot) openGalleryLightbox(spot);
+    };
+  });
+}
+
+async function loadGallerySpots() {
+  const grid = $('#gallery-grid');
+  try {
+    photoSpots = await api('/api/photo-spots');
+    renderGallery();
+  } catch (e) {
+    if (grid) grid.innerHTML = `<p class="muted">Photos could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
+$('#post-gallery-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const status = $('#gallery-status');
+  const input = $('#gallery-photo-input');
+  const files = [...(input.files || [])];
+  if (!files.length) { status.textContent = 'Choose a photo first.'; return; }
+  // Location is optional from the Gallery — both fields blank means
+  // no pin; one without the other is a mistake, not a location.
+  const lat = $('#gallery-lat-input').value.trim();
+  const lng = $('#gallery-lng-input').value.trim();
+  if ((lat && !lng) || (!lat && lng)) { status.textContent = 'Give both a latitude and a longitude, or leave both blank.'; return; }
+  const caption = ($('#gallery-caption-input').value || '').trim();
+  const carId = $('#gallery-car-select').value || null;
+  status.textContent = 'Uploading…';
+  try {
+    const data = await fileToResizedDataUrl(files[0]);
+    if (!data) throw new Error('That photo could not be read.');
+    const body = {
+      data,
+      filename: files[0].name,
+      caption,
+      car_id: carId ? Number(carId) : null,
+    };
+    if (lat && lng) { body.lat = Number(lat); body.lng = Number(lng); }
+    await api('/api/photo-spots', 'POST', body);
+    status.textContent = 'Photo shared.';
+    e.target.reset();
+    loadGallerySpots();
+  } catch (err) {
+    status.textContent = err.message;
+  }
+});
+
 // ---- My Profile (/profile) ------------------------------------------------
 // The signed-in user's own profile page: their @username, their
 // social links (add / edit / remove, saved with PATCH
@@ -2125,6 +2274,7 @@ function showProfileView(user) {
   $('#app-view').classList.add('hidden');
   $('#groups-view').classList.add('hidden');
   $('#map-view').classList.add('hidden');
+  $('#gallery-view').classList.add('hidden');
   $('#profile-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -2832,6 +2982,7 @@ async function loadShare(token) {
   $('#profile-view').classList.add('hidden');
   $('#groups-view').classList.add('hidden');
   $('#map-view').classList.add('hidden');
+  $('#gallery-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   const view = $('#share-view');
   view.classList.remove('hidden');
@@ -3578,6 +3729,15 @@ $('#finder-by-part').onclick = () => {
     try {
       const user = await api('/api/auth/me');
       showMapView(user);
+    } catch (e) {
+      showAuth();
+    }
+    return;
+  }
+  if (location.pathname === '/gallery') {
+    try {
+      const user = await api('/api/auth/me');
+      showGalleryView(user);
     } catch (e) {
       showAuth();
     }

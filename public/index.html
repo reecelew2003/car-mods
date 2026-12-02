@@ -28,6 +28,7 @@
             <button data-community-tab="suggested" class="community-tab" type="button">Suggested builds</button>
             <a class="community-tab community-groups-tab" href="/groups" role="menuitem">Car groups</a>
             <a class="community-tab community-groups-tab" href="/map" role="menuitem">📍 Photo map</a>
+            <a class="community-tab community-groups-tab" href="/gallery" role="menuitem">🖼️ Gallery</a>
             <button data-community-tab="lookup" class="community-tab" type="button">Find a user</button>
           </nav>
           <div id="community-pane-following">
@@ -238,6 +239,37 @@
     <h3>Photo spots</h3>
     <p class="muted">Newest first — the same spots as on the map, in a list.</p>
     <div id="photo-spots-list"><p class="muted">Loading…</p></div>
+  </section>
+
+  <!-- Gallery (shown at /gallery, signed in) -->
+  <section id="gallery-view" class="card hidden">
+    <div class="row between">
+      <h2>🖼️ Gallery</h2>
+      <a class="btn" href="/">Back to garage</a>
+    </div>
+    <p class="muted">Photos people have shared — the same photos as on the Photo map, in a grid, newest first. Posting here shares the photo with every signed-in user, so don’t post a photo of your home address or anywhere private.</p>
+    <h3>Share a photo</h3>
+    <p class="muted">A location is optional here — add one and your photo will also show as a pin on the Photo map. To drop a pin on the map instead, post from the <a href="/map">Photo map</a>.</p>
+    <form id="post-gallery-form" class="form-grid">
+      <label>Photo (JPEG, PNG or WebP, up to 5 MB)
+        <input id="gallery-photo-input" type="file" accept="image/jpeg,image/png,image/webp" required>
+      </label>
+      <label>Link to one of your cars (optional)
+        <select id="gallery-car-select"><option value="">No car — just the photo</option></select>
+      </label>
+      <input id="gallery-caption-input" placeholder="Caption (optional)" maxlength="200" autocomplete="off" class="span2">
+      <label>Latitude (optional)
+        <input id="gallery-lat-input" type="number" step="any" min="-90" max="90" placeholder="e.g. 51.558">
+      </label>
+      <label>Longitude (optional)
+        <input id="gallery-lng-input" type="number" step="any" min="-180" max="180" placeholder="e.g. -1.781">
+      </label>
+      <button class="btn primary span2" type="submit" id="post-gallery-btn">Share photo</button>
+    </form>
+    <p id="gallery-status" class="muted"></p>
+    <h3>Shared photos</h3>
+    <p class="muted">Newest first — tap a photo to see it larger.</p>
+    <div id="gallery-grid" class="gallery-grid"><p class="muted">Loading…</p></div>
   </section>
 
   <!-- My Profile (shown at /profile, signed in) -->
@@ -653,6 +685,8 @@
     <button id="photo-lightbox-close" class="btn" type="button" aria-label="Close photo viewer">✕</button>
     <img id="photo-lightbox-img" alt="Build photo">
     <p id="photo-lightbox-caption" class="muted"></p>
+    <p id="photo-lightbox-meta" class="muted"></p>
+    <div id="photo-lightbox-actions" class="row" style="justify-content:center"></div>
   </div>
 </div>
 

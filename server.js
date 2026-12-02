@@ -100,16 +100,19 @@
 // (no new dependency), resized in the browser first so they stay
 // small. The first photo is the car's cover image.
 //
-// Photo map: signed-in users can post a photo spot on the separate
-// /map page (GET /api/photo-spots, POST /api/photo-spots) — a photo
-// pinned where it was taken, shown on a Leaflet map (OpenStreetMap
-// tiles, no API key) centred on the UK. A spot is public to all
-// signed-in users, like a shared build: posting one means sharing
+// Photo map + Gallery: signed-in users can post a photo spot on the
+// separate /map page (GET /api/photo-spots, POST /api/photo-spots) — a
+// photo pinned where it was taken, shown on a Leaflet map (OpenStreetMap
+// tiles, no API key) centred on the UK — and the same spots are shown
+// as a photo grid on the separate /gallery page. A spot is public to
+// all signed-in users, like a shared build: posting one means sharing
 // that photo and that pin. The pin is placed by tapping the map
 // (never by auto-detecting the user's location), and the form warns
-// not to pin a home address. Spots show the photographer's
-// @username only, never emails; only the poster (or a site admin)
-// can delete one (DELETE /api/photo-spots/:id).
+// not to pin a home address. Spots posted from the Gallery may have
+// no location at all (lat/lng are optional there) — those show in the
+// Gallery grid but have no pin on the map. Spots show the
+// photographer's @username only, never emails; only the poster (or a
+// site admin) can delete one (DELETE /api/photo-spots/:id).
 const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
@@ -390,6 +393,8 @@ async function initDb() {
   // user_id NULL, which means they belong to nobody and are never
   // listed for any user — they are invisible, not leaked.
   await pool.query(`
+    ALTER TABLE photo_spots ALTER COLUMN lat DROP NOT NULL;
+    ALTER TABLE photo_spots ALTER COLUMN lng DROP NOT NULL;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS trim TEXT;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS engine_type TEXT;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS induction TEXT;
@@ -3058,6 +3063,9 @@ function parseSpotCaption(v) {
 }
 function photoSpotJson(row, viewer) {
   const carLabel = [row.car_year, row.car_make, row.car_model, row.car_trim].filter(Boolean).join(' ');
+  // The share link is only exposed when the linked car is actually
+  // shared — an unshared car's token never leaves the server.
+  const carSharePath = row.car_shared && row.car_share_token ? '/share/' + row.car_share_token : null;
   return {
     id: row.id,
     caption: row.caption || null,
@@ -3066,6 +3074,8 @@ function photoSpotJson(row, viewer) {
     posted_by_username: row.posted_by_username || null,
     car_id: row.car_id || null,
     car_label: carLabel || null,
+    car_shared: !!row.car_shared,
+    car_share_path: carSharePath,
     created_at: row.created_at,
     photo_url: '/api/photo-spots/' + row.id + '/photo',
     can_delete: !!viewer && (Number(viewer.id) === Number(row.user_id) || isAdminUser(viewer)),
@@ -3076,7 +3086,8 @@ app.get('/api/photo-spots', dbRequired, requireAuth, asyncHandler(async (req, re
   const { rows } = await pool.query(
     `SELECT ps.id, ps.user_id, ps.car_id, ps.caption, ps.lat, ps.lng, ps.created_at,
             u.username AS posted_by_username,
-            c.make AS car_make, c.model AS car_model, c.year AS car_year, c.trim AS car_trim
+            c.make AS car_make, c.model AS car_model, c.year AS car_year, c.trim AS car_trim,
+            c.shared AS car_shared, c.share_token AS car_share_token
      FROM photo_spots ps
      LEFT JOIN users u ON u.id = ps.user_id
      LEFT JOIN cars c ON c.id = ps.car_id
@@ -3101,10 +3112,18 @@ app.post('/api/photo-spots', dbRequired, requireAuth, asyncHandler(async (req, r
   if (buf.length > MAX_PHOTO_BYTES) return res.status(400).json({ error: 'That photo is over 5 MB — pick a smaller one.' });
   const contentType = detectImageType(buf);
   if (!contentType) return res.status(400).json({ error: 'Only JPEG, PNG or WebP photos are allowed.' });
-  const lat = parseLatitude(b.lat);
-  if (lat === undefined) return res.status(400).json({ error: 'Pick a spot on the map — tap the map to drop a pin.' });
-  const lng = parseLongitude(b.lng);
-  if (lng === undefined) return res.status(400).json({ error: 'Pick a spot on the map — tap the map to drop a pin.' });
+  // A location is optional: the Photo map form always sends one (it
+  // requires a pin), but the Gallery form lets the user post a photo
+  // with no location — those spots show in the Gallery grid and have
+  // no pin on the map. If either coordinate is supplied, both must
+  // be valid; a half-supplied or out-of-range location is rejected.
+  const latGiven = b.lat !== '' && b.lat !== null && b.lat !== undefined;
+  const lngGiven = b.lng !== '' && b.lng !== null && b.lng !== undefined;
+  const lat = latGiven ? parseLatitude(b.lat) : null;
+  const lng = lngGiven ? parseLongitude(b.lng) : null;
+  if (latGiven !== lngGiven || (latGiven && (lat === undefined || lng === undefined))) {
+    return res.status(400).json({ error: 'That location is not valid — give both a latitude and a longitude, or leave both blank.' });
+  }
   const caption = parseSpotCaption(b.caption);
   if (caption === undefined) return res.status(400).json({ error: 'Caption is too long — keep it under 200 characters.' });
   let carId = null;
@@ -3124,14 +3143,16 @@ app.post('/api/photo-spots', dbRequired, requireAuth, asyncHandler(async (req, r
      RETURNING id, user_id, car_id, caption, lat, lng, created_at`,
     [req.user.id, carId, safeName, contentType, buf, caption, lat, lng]
   );
-  const row = { ...rows[0], posted_by_username: req.user.username || null, car_make: null, car_model: null, car_year: null, car_trim: null };
+  const row = { ...rows[0], posted_by_username: req.user.username || null, car_make: null, car_model: null, car_year: null, car_trim: null, car_shared: false, car_share_token: null };
   if (carId) {
-    const carRows = await pool.query('SELECT make, model, year, trim FROM cars WHERE id = $1', [carId]);
+    const carRows = await pool.query('SELECT make, model, year, trim, shared, share_token FROM cars WHERE id = $1', [carId]);
     if (carRows.rows[0]) {
       row.car_make = carRows.rows[0].make;
       row.car_model = carRows.rows[0].model;
       row.car_year = carRows.rows[0].year;
       row.car_trim = carRows.rows[0].trim;
+      row.car_shared = carRows.rows[0].shared;
+      row.car_share_token = carRows.rows[0].share_token;
     }
   }
   res.status(201).json(photoSpotJson(row, req.user));
