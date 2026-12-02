@@ -1936,6 +1936,42 @@ let photoMapMarkers = null;
 let photoMapPickMarker = null;
 let photoSpots = [];
 
+// ---- Share-a-photo panels (Photo map + Gallery) ----------------------
+// The post forms are hidden behind a small button until opened, so
+// the map/grid is what you see first. The form itself is unchanged.
+function setSharePanelOpen(panelId, btnId, open, openLabel) {
+  const panel = $(panelId);
+  const btn = $(btnId);
+  if (!panel || !btn) return;
+  panel.classList.toggle('hidden', !open);
+  btn.setAttribute('aria-expanded', String(open));
+  btn.textContent = open ? '✕ Close' : openLabel;
+}
+function wireShareToggle(panelId, btnId, openLabel) {
+  const btn = $(btnId);
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const panel = $(panelId);
+    if (!panel) return;
+    const open = panel.classList.contains('hidden');
+    setSharePanelOpen(panelId, btnId, open, openLabel);
+    if (open && panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+}
+wireShareToggle('#spot-share-panel', '#spot-share-toggle', '+ Post a photo spot');
+wireShareToggle('#gallery-share-panel', '#gallery-share-toggle', '+ Share a photo');
+$('#cancel-spot-btn').addEventListener('click', () => {
+  $('#post-spot-form').reset();
+  $('#spot-status').textContent = '';
+  if (photoMapPickMarker && photoMap) { photoMap.removeLayer(photoMapPickMarker); photoMapPickMarker = null; }
+  setSharePanelOpen('#spot-share-panel', '#spot-share-toggle', false, '+ Post a photo spot');
+});
+$('#cancel-gallery-btn').addEventListener('click', () => {
+  $('#post-gallery-form').reset();
+  $('#gallery-status').textContent = '';
+  setSharePanelOpen('#gallery-share-panel', '#gallery-share-toggle', false, '+ Share a photo');
+});
+
 function showMapView(user) {
   currentUser = user;
   $('#auth-view').classList.add('hidden');
@@ -1951,6 +1987,7 @@ function showMapView(user) {
   closeUserMenu();
   closeCommunityMenu();
   $('#admin-link').classList.toggle('hidden', !user.is_admin);
+  setSharePanelOpen('#spot-share-panel', '#spot-share-toggle', false, '+ Post a photo spot');
   initPhotoMap();
   loadSpotCars();
   loadPhotoSpots();
@@ -2042,7 +2079,7 @@ function renderPhotoSpots() {
   }
   if (!box) return;
   if (!photoSpots.length) {
-    box.innerHTML = '<p class="muted">No photo spots yet — tap the map to drop a pin and post the first one.</p>';
+    box.innerHTML = '<p class="muted">No photo spots yet — tap “+ Post a photo spot” above to post the first one.</p>';
     return;
   }
   box.innerHTML = photoSpots.map((spot) => {
@@ -2122,6 +2159,7 @@ $('#post-spot-form').addEventListener('submit', async (e) => {
     status.textContent = 'Photo spot posted.';
     e.target.reset();
     if (photoMapPickMarker) { photoMap.removeLayer(photoMapPickMarker); photoMapPickMarker = null; }
+    setSharePanelOpen('#spot-share-panel', '#spot-share-toggle', false, '+ Post a photo spot');
     loadPhotoSpots();
   } catch (err) {
     status.textContent = err.message;
@@ -2152,6 +2190,7 @@ function showGalleryView(user) {
   closeUserMenu();
   closeCommunityMenu();
   $('#admin-link').classList.toggle('hidden', !user.is_admin);
+  setSharePanelOpen('#gallery-share-panel', '#gallery-share-toggle', false, '+ Share a photo');
   loadSpotCars();
   loadGallerySpots();
 }
@@ -2197,7 +2236,7 @@ function renderGallery() {
   const grid = $('#gallery-grid');
   if (!grid) return;
   if (!photoSpots.length) {
-    grid.innerHTML = '<p class="muted">No photos shared yet — share the first one above.</p>';
+    grid.innerHTML = '<p class="muted">No photos shared yet — tap “+ Share a photo” above to share the first one.</p>';
     return;
   }
   grid.innerHTML = photoSpots.map((spot) => {
@@ -2254,6 +2293,7 @@ $('#post-gallery-form').addEventListener('submit', async (e) => {
     await api('/api/photo-spots', 'POST', body);
     status.textContent = 'Photo shared.';
     e.target.reset();
+    setSharePanelOpen('#gallery-share-panel', '#gallery-share-toggle', false, '+ Share a photo');
     loadGallerySpots();
   } catch (err) {
     status.textContent = err.message;
