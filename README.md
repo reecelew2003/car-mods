@@ -421,6 +421,17 @@ anything else.
   (signed in only, your own cars only — 401 when signed out, 404 for
   another user's car).
 
+## Reminders — MOT, tax and service
+
+On a car's page, the **Reminders** section (pick it from the Section dropdown) tracks MOT, tax and service reminders for that car:
+
+- **Manual reminders:** add one with a type (MOT / Tax / Service / Other), a due date (required), an optional mileage and an optional note. Mark it done when it's handled, or delete it. Done reminders sit greyed out at the bottom.
+- **Automatic reminders — nothing is invented:** when a DVLA reg lookup returns an MOT expiry and a tax due date, those dates are stored on the car and show up as MOT and Tax reminders automatically (labelled "From DVLA lookup"). For a car that already exists, the **↻ Pull MOT & tax dates from DVLA** button in the Reminders section asks DVLA for the same dates and stores them. The next service due date from the Maintenance tab (the newest record that has one set) also shows up as a Service reminder, labelled "From Maintenance". If you already have a manual reminder of the same type with the same date, the automatic one is hidden so nothing is listed twice; automatic reminders have no Mark done / Delete buttons — they change when the DVLA dates or the maintenance record change.
+- **Order and highlighting:** overdue reminders sit at the top in red ("5 days overdue"), then upcoming ones soonest first ("in 23 days"; due within 30 days is amber), then done ones. The car's spec plate shows the nearest outstanding reminder at a glance — an overdue one first, e.g. "⚠️ MOT overdue by 5 days — 27 Nov 2026", otherwise "⏰ MOT due in 23 days — 25 Jan 2027".
+- **In-app only:** reminders show here when you open the app — no emails or notifications are sent yet.
+- **No dates, no guessing:** a car with no MOT/tax dates (no lookup run, or DVLA returned none) shows "No reminders yet — run a reg lookup to pull in MOT and tax dates, or add one below" instead of a guessed date.
+- **Private:** reminders are owner-only and are never included in a share view — the share endpoint does not query reminders or the car's MOT/tax dates at all. Endpoints: `GET/POST /api/cars/:carId/reminders`, `PATCH/DELETE /api/reminders/:id`, `POST /api/cars/:carId/refresh-dates` (owner only — pulls MOT expiry and tax due from DVLA for a car with a registration; 401 when signed out, 404 for another user's car).
+
 ## Importing a parts list
 
 On a car's page, the **Import parts** button (in the Parts tracker, next to "+ Add a part") opens a panel where you can paste a list from your notes app — one part per line — or upload a `.txt` or `.csv` file (read in your browser; the file itself is never uploaded). Pick a default status for the imported parts (Watching by default) and an optional default category, and the panel shows a live preview of what will be added, with a tick box per row so you can leave lines out. Tap **Import selected parts** to add the ticked rows.
@@ -547,7 +558,11 @@ of first registration, CO2 emissions. The app fills in make, year,
 colour and registration from that, suggests an engine type from the
 engine size and fuel type (e.g. 1596cc Petrol -> "1.6 Petrol"), shows
 the fuel / engine / tax / MOT details, and adds them to the car's notes
-if the notes box is empty.
+if the notes box is empty. The MOT expiry and tax due dates are also
+stored on the car when it is saved, so they show up as MOT and Tax
+reminders automatically (see "Reminders"). For a car that already
+exists, the **↻ Pull MOT & tax dates from DVLA** button in the
+Reminders section pulls the same dates in later.
 
 **What DVLA does NOT return:** the model, the trim/spec, or any owner
 details.
@@ -665,7 +680,7 @@ the model for you to pick, saying the MOT credentials aren't set.
   field — type the engine's PS (e.g. 350), 1–2000, so engines with
   the same size but different outputs are told apart. The parts finder's
   by-car picker is a dropdown of your garage cars too.
-- **Car sections in one dropdown:** each car has five sections — Parts tracker, Mod plans, Maintenance, Parts finder and Similar cars — picked from a single **Section** dropdown above them, instead of a tab bar. Picking a section shows it and hides the others; Parts is shown by default.
+- **Car sections in one dropdown:** each car has six sections — Parts tracker, Mod plans, Maintenance, Reminders, Parts finder and Similar cars — picked from a single **Section** dropdown above them, instead of a tab bar. Picking a section shows it and hides the others; Parts is shown by default.
 - **Collapsible car-page sections:** the Photos card, the Comments on this build card, and each of the five Section panes can be minimised to just their header row — tap the header (chevron + title) to collapse it, tap again to expand. Collapsing only hides the section's body, so search/filter text and forms are kept. Whether each section is collapsed is remembered per car in the browser (localStorage), and everything starts expanded. The spec plate is not collapsible — its header holds the Share / Edit / Delete buttons.
 - **Spec plate per car:** live totals — spent so far, parts fitted, planned
   estimate, next mod up.
@@ -695,6 +710,14 @@ the model for you to pick, saying the MOT credentials aren't set.
   cheapest first, with honest search links when eBay blocks the live
   fetch — see "Service kit finder" above. Kits can be added to the
   parts tracker or pre-filled as a maintenance record.
+- **Reminders per car:** MOT, tax and service reminders — manual ones
+  you add (type, due date, optional mileage and note, mark done or
+  delete), plus automatic ones from the DVLA MOT expiry / tax due
+  dates stored on the car and the next service due date from
+  Maintenance. Overdue first in red, then upcoming soonest first,
+  then done; the nearest outstanding reminder also shows on the
+  spec plate. In-app only — no emails or notifications — and never
+  shown on share links — see "Reminders" above.
 - **Parts finder:** search by part name (optionally for a specific car) and
   browse by car with category chips (coilovers, exhaust, brakes, wheels,
   induction kit, intercooler, remap, lowering springs, body kit).
@@ -708,7 +731,7 @@ the model for you to pick, saying the MOT credentials aren't set.
 - Node.js 18+ + Express — serves the single-page frontend (plain
   HTML/CSS/JS in `public/`, no build step) and a REST API.
 - Postgres via `DATABASE_URL` — tables (`users`, `sessions`, `cars`,
-  `parts`, `plans`, `maintenance`, `visits`, `feedback`, `follows`, `car_photos`) are created on startup if they do not
+  `parts`, `plans`, `maintenance`, `reminders`, `visits`, `feedback`, `follows`, `car_photos`) are created on startup if they do not
   exist. Upgrading from v1: the startup migration adds `user_id`,
   `share_token` and `shared` to `cars`. Cars created under v1 have no
   owner, so they belong to nobody and are never listed for any user —
@@ -772,6 +795,10 @@ the model for you to pick, saying the MOT credentials aren't set.
   `GET/POST /api/cars/:carId/parts`, `POST /api/cars/:carId/parts/bulk` (import a list, at most 100 parts), `PATCH/DELETE /api/parts/:id`,
   `GET/POST /api/cars/:carId/plans`, `PATCH/DELETE /api/plans/:id`,
   `GET/POST /api/cars/:carId/maintenance`, `PATCH/DELETE /api/maintenance/:id`,
+  `GET/POST /api/cars/:carId/reminders`, `PATCH/DELETE /api/reminders/:id`,
+  `POST /api/cars/:carId/refresh-dates` (owner only — pull MOT expiry
+  and tax due dates from DVLA for a car with a registration; see
+  "Reminders" above),
   `GET/POST /api/cars/:carId/photos`, `PATCH/DELETE /api/photos/:id`,
   `GET /api/photos/:id` (owner, or anyone when the car is shared),
   `GET /api/finder/service-kits?carId=<id>` (signed in only — service

@@ -282,6 +282,25 @@ async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_maintenance_car_id ON maintenance(car_id);
+    -- Reminders (owner only, never shared): MOT / Tax / Service /
+    -- Other, each with a due date, optional mileage and note, and a
+    -- done flag. MOT and tax dates pulled in from a DVLA lookup are
+    -- stored on the car itself (mot_expiry_date / tax_due_date) and
+    -- shown as reminders automatically -- they are not separate rows
+    -- in this table, so a lookup can never duplicate them. The next
+    -- service due date from Maintenance is likewise surfaced
+    -- automatically, not copied into this table.
+    CREATE TABLE IF NOT EXISTS reminders (
+      id SERIAL PRIMARY KEY,
+      car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+      type TEXT NOT NULL CHECK (type IN ('MOT', 'Tax', 'Service', 'Other')),
+      due_date DATE NOT NULL,
+      mileage INTEGER,
+      note TEXT,
+      done BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_reminders_car_id ON reminders(car_id);
     CREATE TABLE IF NOT EXISTS follows (
       id SERIAL PRIMARY KEY,
       follower_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -396,6 +415,8 @@ async function initDb() {
     ALTER TABLE photo_spots ALTER COLUMN lat DROP NOT NULL;
     ALTER TABLE photo_spots ALTER COLUMN lng DROP NOT NULL;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS trim TEXT;
+    ALTER TABLE cars ADD COLUMN IF NOT EXISTS mot_expiry_date DATE;
+    ALTER TABLE cars ADD COLUMN IF NOT EXISTS tax_due_date DATE;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS engine_type TEXT;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS induction TEXT;
     ALTER TABLE cars ADD COLUMN IF NOT EXISTS power_ps INTEGER;
@@ -1460,26 +1481,16 @@ async function getMotModel(reg) {
   }
 }
 
-app.get('/api/lookup/reg', dbRequired, requireAuth, asyncHandler(async (req, res) => {
-  const reg = String(req.query.reg || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (!/^[A-Z0-9]{2,8}$/.test(reg)) {
-    return res.status(400).json({ error: 'Enter a valid UK registration, e.g. AB12CDE.' });
-  }
-  if (!DVLA_API_KEY) {
-    return res.status(503).json({
-      error: 'Registration lookup needs a DVLA API key. Get a free key from DVLA\u2019s developer portal (developer-portal.driver-vehicle-licensing.api.gov.uk), then set DVLA_API_KEY in Railway (service Variables) and redeploy — see README.md.',
-      code: 'dvla_key_missing',
-    });
-  }
-  const cached = regLookupCache.get(reg);
-  if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
-    return res.json({ ...cached.result, cached: true });
-  }
-  let dvla;
+// Calls the DVLA Vehicle Enquiry Service for one registration.
+// Returns { dvla } on success, or { error, status } where status is
+// the HTTP status the caller should answer with. Shared by the
+// registration lookup and by POST /api/cars/:id/refresh-dates, so
+// both read the same MOT expiry / tax due dates.
+async function fetchDvla(reg) {
+  let response;
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
-    let response;
     try {
       response = await fetch(DVLA_URL, {
         method: 'POST',
@@ -1495,26 +1506,45 @@ app.get('/api/lookup/reg', dbRequired, requireAuth, asyncHandler(async (req, res
     } finally {
       clearTimeout(timeout);
     }
-    if (response.status === 404) {
-      return res.status(404).json({ error: 'No vehicle found for that registration. Check the plate and try again.' });
-    }
-    if (response.status === 400) {
-      return res.status(400).json({ error: 'That registration was not accepted by DVLA. Check the plate and try again.' });
-    }
-    if (response.status === 401 || response.status === 403) {
-      return res.status(502).json({ error: 'DVLA rejected the API key. Check DVLA_API_KEY in Railway and redeploy.' });
-    }
-    if (response.status === 429) {
-      return res.status(502).json({ error: 'DVLA rate limit reached — wait a minute and try again.' });
-    }
-    if (!response.ok) {
-      return res.status(502).json({ error: 'DVLA lookup failed (HTTP ' + response.status + '). Try again in a moment.' });
-    }
-    dvla = await response.json();
   } catch (e) {
     console.error('DVLA lookup failed:', e.message);
-    return res.status(502).json({ error: 'DVLA could not be reached just now — try again in a moment.' });
+    return { error: 'DVLA could not be reached just now — try again in a moment.', status: 502 };
   }
+  if (response.status === 404) {
+    return { error: 'No vehicle found for that registration. Check the plate and try again.', status: 404 };
+  }
+  if (response.status === 400) {
+    return { error: 'That registration was not accepted by DVLA. Check the plate and try again.', status: 400 };
+  }
+  if (response.status === 401 || response.status === 403) {
+    return { error: 'DVLA rejected the API key. Check DVLA_API_KEY in Railway and redeploy.', status: 502 };
+  }
+  if (response.status === 429) {
+    return { error: 'DVLA rate limit reached — wait a minute and try again.', status: 502 };
+  }
+  if (!response.ok) {
+    return { error: 'DVLA lookup failed (HTTP ' + response.status + '). Try again in a moment.', status: 502 };
+  }
+  return { dvla: await response.json() };
+}
+
+app.get('/api/lookup/reg', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const reg = String(req.query.reg || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!/^[A-Z0-9]{2,8}$/.test(reg)) {
+    return res.status(400).json({ error: 'Enter a valid UK registration, e.g. AB12CDE.' });
+  }
+  if (!DVLA_API_KEY) {
+    return res.status(503).json({
+      error: 'Registration lookup needs a DVLA API key. Get a free key from DVLA\u2019s developer portal (developer-portal.driver-vehicle-licensing.api.gov.uk), then set DVLA_API_KEY in Railway (service Variables) and redeploy — see README.md.',
+      code: 'dvla_key_missing',
+    });
+  }
+  const cached = regLookupCache.get(reg);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+    return res.json({ ...cached.result, cached: true });
+  }
+  const { dvla, error, status } = await fetchDvla(reg);
+  if (error) return res.status(status).json({ error });
   // Derive an engine type from DVLA's capacity + fuel, e.g. 1596cc
   // Petrol -> "1.6 Petrol". The frontend offers this as the engine
   // type; the user can change it before saving.
@@ -2841,10 +2871,18 @@ app.post('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => 
   if (!make || !model) return res.status(400).json({ error: 'Choose a make and model for the car.' });
   const powerPs = parsePowerPs(power_ps);
   if (powerPs === undefined) return res.status(400).json({ error: 'Power must be a whole number of PS between 1 and 2000.' });
+  // MOT expiry / tax due dates from a DVLA lookup (sent by the
+  // frontend when a lookup ran before saving). Dates are only ever
+  // stored when DVLA returned them — never invented.
+  const motExpiry = toStrOrNull(req.body.mot_expiry_date);
+  const taxDue = toStrOrNull(req.body.tax_due_date);
+  if ((motExpiry && !validDate(motExpiry)) || (taxDue && !validDate(taxDue))) {
+    return res.status(400).json({ error: 'MOT expiry and tax due dates must be dates (YYYY-MM-DD).' });
+  }
   const { rows } = await pool.query(
-    `INSERT INTO cars (user_id, make, model, year, trim, engine_type, induction, power_ps, registration, colour, notes)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-    [req.user.id, String(make).trim(), String(model).trim(), toIntOrNull(year), toStrOrNull(trim), toStrOrNull(engine_type), toStrOrNull(induction), powerPs, toStrOrNull(registration), toStrOrNull(colour), toStrOrNull(notes)]
+    `INSERT INTO cars (user_id, make, model, year, trim, engine_type, induction, power_ps, registration, colour, notes, mot_expiry_date, tax_due_date)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+    [req.user.id, String(make).trim(), String(model).trim(), toIntOrNull(year), toStrOrNull(trim), toStrOrNull(engine_type), toStrOrNull(induction), powerPs, toStrOrNull(registration), toStrOrNull(colour), toStrOrNull(notes), motExpiry, taxDue]
   );
   res.status(201).json(rows[0]);
 }));
@@ -2855,9 +2893,18 @@ app.patch('/api/cars/:id', dbRequired, requireAuth, asyncHandler(async (req, res
   const b = req.body || {};
   const powerPs = b.power_ps !== undefined ? parsePowerPs(b.power_ps) : c.power_ps;
   if (powerPs === undefined) return res.status(400).json({ error: 'Power must be a whole number of PS between 1 and 2000.' });
+  // MOT expiry / tax due dates from a DVLA lookup (or a refresh).
+  // Only stored when DVLA returned them — never invented. Sending
+  // null clears a stored date.
+  const motExpiry = b.mot_expiry_date !== undefined ? toStrOrNull(b.mot_expiry_date) : (c.mot_expiry_date instanceof Date ? c.mot_expiry_date.toISOString().slice(0, 10) : c.mot_expiry_date);
+  const taxDue = b.tax_due_date !== undefined ? toStrOrNull(b.tax_due_date) : (c.tax_due_date instanceof Date ? c.tax_due_date.toISOString().slice(0, 10) : c.tax_due_date);
+  if ((motExpiry && !validDate(motExpiry)) || (taxDue && !validDate(taxDue))) {
+    return res.status(400).json({ error: 'MOT expiry and tax due dates must be dates (YYYY-MM-DD).' });
+  }
   const { rows } = await pool.query(
     `UPDATE cars SET make = $2, model = $3, year = $4, trim = $5,
-       engine_type = $6, induction = $7, power_ps = $8, registration = $9, colour = $10, notes = $11 WHERE id = $1 RETURNING *`,
+       engine_type = $6, induction = $7, power_ps = $8, registration = $9, colour = $10, notes = $11,
+       mot_expiry_date = $12, tax_due_date = $13 WHERE id = $1 RETURNING *`,
     [req.params.id,
      b.make !== undefined ? String(b.make).trim() : c.make,
      b.model !== undefined ? String(b.model).trim() : c.model,
@@ -2868,7 +2915,8 @@ app.patch('/api/cars/:id', dbRequired, requireAuth, asyncHandler(async (req, res
      powerPs,
      b.registration !== undefined ? toStrOrNull(b.registration) : c.registration,
      b.colour !== undefined ? toStrOrNull(b.colour) : c.colour,
-     b.notes !== undefined ? toStrOrNull(b.notes) : c.notes]
+     b.notes !== undefined ? toStrOrNull(b.notes) : c.notes,
+     motExpiry, taxDue]
   );
   res.json(rows[0]);
 }));
@@ -3179,6 +3227,183 @@ app.delete('/api/maintenance/:id', dbRequired, requireAuth, asyncHandler(async (
   if (!car) return res.status(404).json({ error: 'Maintenance record not found.' });
   await pool.query('DELETE FROM maintenance WHERE id = $1', [req.params.id]);
   res.json({ ok: true });
+}));
+
+// ---- Reminders (owner only) -------------------------------------------
+// MOT / tax / service reminders, per car. Manual reminders live in
+// the reminders table; MOT and tax dates pulled in from a DVLA lookup
+// are stored on the car itself (mot_expiry_date / tax_due_date) and
+// the next service due date lives on the latest maintenance record —
+// both are surfaced as reminders by GET below, so they can never be
+// duplicated by a lookup. A derived reminder is hidden when the
+// owner already has a manual reminder of the same type with the same
+// due date. Derived reminders cannot be marked done or deleted (they
+// disappear when the stored date changes or the maintenance record
+// is edited/deleted); the owner can add a manual one instead.
+// Reminders are never included in the public share view (see
+// /api/share/:token, which does not query this table or the car's
+// MOT/tax dates at all) or in the Feed.
+const REMINDER_TYPES = ['MOT', 'Tax', 'Service', 'Other'];
+function ownCarForReminder(userId, reminderId) {
+  return pool.query(
+    `SELECT c.* FROM reminders r JOIN cars c ON c.id = r.car_id
+     WHERE r.id = $1 AND c.user_id = $2`, [reminderId, userId])
+    .then(({ rows }) => rows[0] || null);
+}
+function validateReminderBody(b) {
+  const type = String(b.type || '').trim();
+  if (!REMINDER_TYPES.includes(type)) return { error: 'Pick a reminder type: ' + REMINDER_TYPES.join(', ') + '.' };
+  if (!validDate(b.due_date)) return { error: 'Enter the due date (YYYY-MM-DD).' };
+  const mileage = parseMileage(b.mileage);
+  if (mileage === undefined) return { error: 'Mileage must be a whole number of miles, 0–2,000,000.' };
+  const note = toStrOrNull(b.note);
+  if (note && note.length > 200) return { error: 'Note is too long — keep it under 200 characters.' };
+  const done = b.done === undefined ? undefined : b.done === true || b.done === 'true';
+  return { values: { type, due_date: b.due_date, mileage, note, done } };
+}
+// Builds the reminder list for one car: manual rows plus derived
+// ones (DVLA MOT/tax dates on the car, next service due from
+// Maintenance). Derived rows are skipped when a manual reminder of
+// the same type has the same due date. Dates come back from Postgres
+// as ISO timestamps — normalised to YYYY-MM-DD here.
+function buildReminderList(car, manualRows, latestMaint) {
+  const dateStr = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : (d ? String(d).slice(0, 10) : null));
+  const manual = manualRows.map((r) => ({
+    id: r.id, type: r.type, due_date: dateStr(r.due_date), mileage: r.mileage,
+    note: r.note, done: !!r.done, source: 'manual',
+  }));
+  const hasManual = (type, dueDate) => manual.some((r) => r.type === type && r.due_date === dueDate);
+  const derived = [];
+  const motDue = dateStr(car.mot_expiry_date);
+  if (motDue && !hasManual('MOT', motDue)) {
+    derived.push({ id: 'auto-mot', type: 'MOT', due_date: motDue, mileage: null, note: 'From DVLA lookup — MOT expiry', done: false, source: 'dvla' });
+  }
+  const taxDue = dateStr(car.tax_due_date);
+  if (taxDue && !hasManual('Tax', taxDue)) {
+    derived.push({ id: 'auto-tax', type: 'Tax', due_date: taxDue, mileage: null, note: 'From DVLA lookup — tax due', done: false, source: 'dvla' });
+  }
+  if (latestMaint && latestMaint.next_due_date) {
+    const svcDue = dateStr(latestMaint.next_due_date);
+    if (svcDue && !hasManual('Service', svcDue)) {
+      derived.push({
+        id: 'auto-service-' + latestMaint.id, type: 'Service', due_date: svcDue,
+        mileage: latestMaint.next_due_mileage != null ? latestMaint.next_due_mileage : null,
+        note: 'From Maintenance: ' + latestMaint.type + ' on ' + dateStr(latestMaint.date),
+        done: false, source: 'maintenance', maintenance_id: latestMaint.id,
+      });
+    }
+  }
+  const all = [...manual, ...derived];
+  const todayD = today();
+  const rank = (r) => (r.done ? 2 : (r.due_date < todayD ? 0 : 1));
+  // Overdue first, then upcoming soonest first, then done ones
+  // (most recently due first).
+  all.sort((a, b) => rank(a) - rank(b)
+    || (rank(a) === 2 ? b.due_date.localeCompare(a.due_date) : a.due_date.localeCompare(b.due_date))
+    || String(a.id).localeCompare(String(b.id)));
+  return all;
+}
+
+app.get('/api/cars/:carId/reminders', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
+  const { rows: manual } = await pool.query(
+    'SELECT * FROM reminders WHERE car_id = $1 ORDER BY due_date ASC, id ASC', [req.params.carId]);
+  const { rows: maintRows } = await pool.query(
+    `SELECT * FROM maintenance WHERE car_id = $1 AND next_due_date IS NOT NULL
+     ORDER BY date DESC, id DESC LIMIT 1`, [req.params.carId]);
+  res.json(buildReminderList(c, manual, maintRows[0] || null));
+}));
+
+app.post('/api/cars/:carId/reminders', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
+  const { values, error } = validateReminderBody(req.body || {});
+  if (error) return res.status(400).json({ error });
+  const { rows } = await pool.query(
+    `INSERT INTO reminders (car_id, type, due_date, mileage, note, done)
+     VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+    [req.params.carId, values.type, values.due_date, values.mileage, values.note, values.done || false]
+  );
+  const r = rows[0];
+  res.status(201).json({
+    id: r.id, type: r.type, due_date: String(r.due_date).slice(0, 10), mileage: r.mileage,
+    note: r.note, done: !!r.done, source: 'manual',
+  });
+}));
+
+app.patch('/api/reminders/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  if (!/^\d+$/.test(String(req.params.id))) {
+    return res.status(404).json({ error: 'Reminder not found.' });
+  }
+  const car = await ownCarForReminder(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'Reminder not found.' });
+  const cur = await pool.query('SELECT * FROM reminders WHERE id = $1', [req.params.id]);
+  const r = cur.rows[0];
+  const b = req.body || {};
+  const merged = {
+    type: b.type !== undefined ? b.type : r.type,
+    due_date: b.due_date !== undefined ? b.due_date : (r.due_date instanceof Date ? r.due_date.toISOString().slice(0, 10) : r.due_date),
+    mileage: b.mileage !== undefined ? b.mileage : r.mileage,
+    note: b.note !== undefined ? b.note : r.note,
+    done: b.done !== undefined ? b.done : r.done,
+  };
+  const { values, error } = validateReminderBody(merged);
+  if (error) return res.status(400).json({ error });
+  const { rows } = await pool.query(
+    `UPDATE reminders SET type = $2, due_date = $3, mileage = $4, note = $5, done = $6
+     WHERE id = $1 RETURNING *`,
+    [req.params.id, values.type, values.due_date, values.mileage, values.note, values.done || false]
+  );
+  const u = rows[0];
+  res.json({
+    id: u.id, type: u.type, due_date: String(u.due_date).slice(0, 10), mileage: u.mileage,
+    note: u.note, done: !!u.done, source: 'manual',
+  });
+}));
+
+app.delete('/api/reminders/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  if (!/^\d+$/.test(String(req.params.id))) {
+    return res.status(404).json({ error: 'Reminder not found.' });
+  }
+  const car = await ownCarForReminder(req.user.id, req.params.id);
+  if (!car) return res.status(404).json({ error: 'Reminder not found.' });
+  await pool.query('DELETE FROM reminders WHERE id = $1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
+// Refreshes a car's MOT expiry and tax due dates from DVLA, for
+// cars that already exist (a new car gets them from the lookup box
+// in Add Car instead). Owner only; the car needs a registration,
+// and DVLA needs its API key. Only dates DVLA actually returns are
+// stored — if DVLA returns neither, the stored dates are left alone
+// and the response says so.
+app.post('/api/cars/:carId/refresh-dates', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
+  if (!c.registration) return res.status(400).json({ error: 'Add a registration to this car first, then refresh its dates.' });
+  if (!DVLA_API_KEY) {
+    return res.status(503).json({
+      error: 'Registration lookup needs a DVLA API key. Get a free key from DVLA\u2019s developer portal (developer-portal.driver-vehicle-licensing.api.gov.uk), then set DVLA_API_KEY in Railway (service Variables) and redeploy — see README.md.',
+      code: 'dvla_key_missing',
+    });
+  }
+  const reg = String(c.registration).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const { dvla, error, status } = await fetchDvla(reg);
+  if (error) return res.status(status).json({ error });
+  const dvlaDate = (v) => (typeof v === 'string' && validDate(v.slice(0, 10)) ? v.slice(0, 10) : null);
+  const motExpiry = dvlaDate(dvla.motExpiryDate || dvla.motExpiry);
+  const taxDue = dvlaDate(dvla.taxDueDate);
+  if (!motExpiry && !taxDue) {
+    return res.json({ ...c, refreshed: false, message: 'DVLA returned no MOT expiry or tax due date for this car — nothing was stored.' });
+  }
+  const { rows } = await pool.query(
+    `UPDATE cars SET mot_expiry_date = $2, tax_due_date = $3 WHERE id = $1 RETURNING *`,
+    [req.params.carId,
+     motExpiry || (c.mot_expiry_date instanceof Date ? c.mot_expiry_date.toISOString().slice(0, 10) : c.mot_expiry_date),
+     taxDue || (c.tax_due_date instanceof Date ? c.tax_due_date.toISOString().slice(0, 10) : c.tax_due_date)]
+  );
+  res.json({ ...rows[0], refreshed: true });
 }));
 
 // ---- Car photos (owner upload/list/delete; public serve for shared) ----

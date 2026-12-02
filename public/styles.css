@@ -216,6 +216,12 @@ input:focus, select:focus, textarea:focus {
   font-size:14px; line-height:1.7;
 }
 .maint-highlight strong { color:#5eead4; }
+/* Reminders: overdue in red, due within 30 days in amber, done greyed out */
+.reminder-summary { margin:12px 0 0; font-size:15px; font-weight:700; }
+.reminder-overdue { border-left-color:var(--danger) !important; background:linear-gradient(180deg,#3a1d22,#2a1620) !important; }
+.reminder-soon { border-left-color:#f59e0b !important; }
+.reminder-done { opacity:.55; }
+.reminder-overdue-text { color:#fca5a5 !important; }
 .stepper { display:flex; gap:4px; flex-wrap:wrap; margin-top:8px; }
 .chips { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
 .chip {

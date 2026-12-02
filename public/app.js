@@ -609,7 +609,7 @@ function setupCarForm(form) {
 // that car's exact engine, turbo included.
 const carSearchLabel = (c) => [c.year, c.make, c.model, c.trim, fullEngineType(c.engine_type, c.induction), powerLabel(c.power_ps)].filter(Boolean).join(' ');
 
-let cars = [], parts = [], plans = [], maintenance = [], photos = [], selectedCarId = null;
+let cars = [], parts = [], plans = [], maintenance = [], photos = [], reminders = [], selectedCarId = null;
 let editingMaintId = null; // id of the maintenance record being edited, or null when adding
 let serviceKitResults = [];
 let currentUser = null;
@@ -1020,11 +1020,12 @@ async function loadSelected() {
   if (!selectedCarId) { $('#car-detail').classList.add('hidden'); return; }
   const car = cars.find((c) => c.id === selectedCarId);
   try {
-    [parts, plans, maintenance, photos] = await Promise.all([
+    [parts, plans, maintenance, photos, reminders] = await Promise.all([
       api(`/api/cars/${selectedCarId}/parts`),
       api(`/api/cars/${selectedCarId}/plans`),
       api(`/api/cars/${selectedCarId}/maintenance`),
       api(`/api/cars/${selectedCarId}/photos`),
+      api(`/api/cars/${selectedCarId}/reminders`),
     ]);
   } catch (e) { showDbError('Could not load this car: ' + e.message); return; }
 
@@ -1052,6 +1053,8 @@ async function loadSelected() {
   renderParts();
   renderPlans();
   renderMaintenance();
+  renderReminders();
+  renderReminderSummary();
   renderPhotos();
   renderGarageComments(car);
   applyCarCollapses();
@@ -2818,6 +2821,131 @@ function startEditMaintenance(id) {
   form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
+// ---- Reminders (owner) ------------------------------------------------
+// MOT / tax / service reminders for this car. The server returns
+// them already ordered — overdue first, then upcoming soonest first,
+// then done — and merges in the automatic ones: MOT and tax dates
+// stored on the car from a DVLA lookup (source 'dvla') and the next
+// service due date from the latest maintenance record (source
+// 'maintenance'). Automatic reminders have no Mark done / Delete
+// buttons: they change when the DVLA dates or the maintenance
+// record change. Reminders are in-app only — no emails or
+// notifications are sent. They are never sent to the share view.
+const fmtDateUK = (d) => {
+  if (!d) return '';
+  const dt = new Date(String(d).slice(0, 10) + 'T00:00:00Z');
+  return Number.isNaN(dt.getTime()) ? String(d).slice(0, 10)
+    : dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+};
+const daysUntil = (due) => {
+  const ms = new Date(String(due).slice(0, 10) + 'T00:00:00Z') - new Date(todayStr() + 'T00:00:00Z');
+  return Math.round(ms / 86400000);
+};
+function reminderLabel(r) {
+  if (r.done) return 'Done';
+  const n = daysUntil(r.due_date);
+  if (n < 0) return Math.abs(n) === 1 ? '1 day overdue' : Math.abs(n) + ' days overdue';
+  if (n === 0) return 'Due today';
+  if (n === 1) return 'in 1 day';
+  return 'in ' + n + ' days';
+}
+function renderReminders() {
+  const list = $('#reminder-list');
+  if (!list) return;
+  if (!reminders.length) {
+    list.innerHTML = '<p class="muted">No reminders yet — run a reg lookup to pull in MOT and tax dates, or add one below.</p>';
+  } else {
+    list.innerHTML = reminders.map((r) => {
+      const overdue = !r.done && daysUntil(r.due_date) < 0;
+      const soon = !r.done && !overdue && daysUntil(r.due_date) <= 30;
+      const sourceNote = r.source === 'dvla' ? 'From DVLA lookup'
+        : r.source === 'maintenance' ? 'From Maintenance' : '';
+      return `<div class="maint reminder ${r.done ? 'reminder-done' : ''} ${overdue ? 'reminder-overdue' : ''} ${soon ? 'reminder-soon' : ''}">
+      <div class="row between"><h4>${esc(r.type)}</h4><span class="${overdue ? 'reminder-overdue-text' : ''}">${esc(reminderLabel(r))}</span></div>
+      <div class="meta">${esc(fmtDateUK(r.due_date))}${r.mileage != null ? ' · ' + esc(fmtMiles(r.mileage)) : ''}${sourceNote ? ' · ' + esc(sourceNote) : ''}</div>
+      ${r.note ? `<div class="meta">${esc(r.note)}</div>` : ''}
+      ${r.source === 'manual' ? `<div class="stepper">
+        <button class="btn small" data-reminder-done="${r.id}">${r.done ? 'Mark not done' : 'Mark done'}</button>
+        <button class="btn small danger" data-reminder-del="${r.id}">Delete</button>
+      </div>` : `<div class="meta">Automatic — it changes when the DVLA dates or the maintenance record change. Add a manual reminder for the same date to replace it.</div>`}
+    </div>`;
+    }).join('');
+  }
+  list.querySelectorAll('[data-reminder-done]').forEach((b) => {
+    b.onclick = async () => {
+      const r = reminders.find((x) => String(x.id) === b.dataset.reminderDone);
+      await api('/api/reminders/' + b.dataset.reminderDone, 'PATCH', { done: !(r && r.done) });
+      loadSelected();
+    };
+  });
+  list.querySelectorAll('[data-reminder-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (confirm('Delete this reminder? This can’t be undone.')) {
+        await api('/api/reminders/' + b.dataset.reminderDel, 'DELETE');
+        loadSelected();
+      }
+    };
+  });
+  // The DVLA refresh button only makes sense when the car has a reg.
+  const car = cars.find((c) => c.id === selectedCarId);
+  const refreshBtn = $('#refresh-dates');
+  if (refreshBtn) refreshBtn.classList.toggle('hidden', !(car && car.registration));
+}
+
+// Nearest upcoming reminder, shown on the spec plate: an overdue
+// one first (in red), otherwise the soonest upcoming one. Hidden
+// when there is nothing outstanding.
+function renderReminderSummary() {
+  const box = $('#reminder-summary');
+  if (!box) return;
+  const outstanding = reminders.filter((r) => !r.done);
+  if (!outstanding.length) { box.classList.add('hidden'); box.textContent = ''; return; }
+  const overdue = outstanding.filter((r) => daysUntil(r.due_date) < 0)
+    .sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
+  const next = overdue || [...outstanding].sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
+  box.classList.remove('hidden');
+  box.classList.toggle('reminder-overdue-text', !!overdue);
+  box.textContent = (overdue ? '⚠️ ' : '⏰ ') + next.type + ' ' +
+    (overdue ? 'overdue by ' + Math.abs(daysUntil(next.due_date)) + (Math.abs(daysUntil(next.due_date)) === 1 ? ' day' : ' days')
+      : 'due ' + reminderLabel(next)) +
+    ' — ' + fmtDateUK(next.due_date);
+}
+
+$('#show-add-reminder').onclick = () => $('#add-reminder-form').classList.toggle('hidden');
+$('#add-reminder-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try {
+    await api(`/api/cars/${selectedCarId}/reminders`, 'POST', {
+      type: f.get('type'), due_date: f.get('due_date'),
+      mileage: f.get('mileage') ? Number(f.get('mileage')) : null,
+      note: f.get('note') || null,
+    });
+    e.target.reset();
+    e.target.classList.add('hidden');
+    loadSelected();
+  } catch (err) { alert(err.message); }
+});
+$('#refresh-dates').onclick = async () => {
+  const status = $('#refresh-dates-status');
+  const btn = $('#refresh-dates');
+  btn.disabled = true;
+  status.textContent = 'Asking DVLA…';
+  try {
+    const updated = await api(`/api/cars/${selectedCarId}/refresh-dates`, 'POST');
+    const car = cars.find((c) => c.id === selectedCarId);
+    if (car && updated) { car.mot_expiry_date = updated.mot_expiry_date; car.tax_due_date = updated.tax_due_date; }
+    status.textContent = updated.refreshed
+      ? 'DVLA dates saved' + (updated.mot_expiry_date ? ' — MOT until ' + fmtDateUK(updated.mot_expiry_date) : '') + (updated.tax_due_date ? ', tax due ' + fmtDateUK(updated.tax_due_date) : '') + '.'
+      : (updated.message || 'No dates returned.');
+    loadSelected();
+  } catch (err) {
+    status.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+};
+
 // ---- Service-kit finder ---------------------------------------------------
 // GET /api/finder/service-kits?carId=<id> tries to fetch real eBay UK
 // service-kit listings live for the selected car, cheapest first.
@@ -3509,13 +3637,14 @@ document.querySelectorAll('[data-collapse-toggle]').forEach((btn) => {
 });
 
 // ---- Car sections (dropdown) ------------------------------------------------
-// The per-car sections (Parts tracker, Mod plans, Maintenance, Parts
-// finder, Similar cars) are picked from one dropdown, not a tab bar.
+// The per-car sections (Parts tracker, Mod plans, Maintenance,
+// Reminders, Parts finder, Similar cars) are picked from one
+// dropdown, not a tab bar.
 // Selecting an option shows that section and hides the others. All
 // section data is loaded when the car is picked (loadSelected), so
 // switching sections is just a visibility change — nothing re-fetches.
 // Default section is Parts, matching the initial HTML state.
-const CAR_SECTIONS = ['parts', 'plans', 'maintenance', 'finder', 'similar'];
+const CAR_SECTIONS = ['parts', 'plans', 'maintenance', 'reminders', 'finder', 'similar'];
 function showCarSection(name) {
   if (!CAR_SECTIONS.includes(name)) name = 'parts';
   const select = $('#car-section-select');
@@ -3564,6 +3693,14 @@ async function lookupReg() {
     if (data.engine_capacity_cc) bits.push(data.engine_capacity_cc + 'cc');
     if (data.tax_status) bits.push('Tax: ' + data.tax_status);
     if (data.mot_status) bits.push('MOT: ' + data.mot_status + (data.mot_expiry_date ? ' until ' + data.mot_expiry_date : ''));
+    // Keep the DVLA MOT expiry / tax due dates with the form, so
+    // they are stored on the car when it is saved and show up as
+    // MOT and Tax reminders automatically. Nothing is invented —
+    // only dates DVLA actually returned are kept.
+    form._lookupDates = {
+      mot_expiry_date: data.mot_expiry_date || null,
+      tax_due_date: data.tax_due_date || null,
+    };
     const found = [data.make, data.model, data.year, data.colour].filter(Boolean).join(' · ');
     status.textContent = 'Found: ' + (found || 'vehicle') + (bits.length ? ' — DVLA: ' + bits.join(', ') + '.' : '.') +
       ' ' + (data.note || 'Trim still needs picking — no source returns trim, pick it below and check everything before saving.');
@@ -3588,10 +3725,13 @@ $('#add-car-form').addEventListener('submit', async (e) => {
   const body = Object.fromEntries(f.entries());
   delete body.make_other; delete body.model_other; delete body.engine_other; delete body.trim_other;
   Object.assign(body, e.target._vehicleBody());
+  // DVLA MOT expiry / tax due dates from the lookup box, if one ran.
+  if (e.target._lookupDates) Object.assign(body, e.target._lookupDates);
   try {
     const car = await api('/api/cars', 'POST', body);
     selectedCarId = car.id;
     e.target.reset(); e.target.classList.add('hidden');
+    e.target._lookupDates = null;
     loadCars();
   } catch (err) { alert(err.message); }
 });

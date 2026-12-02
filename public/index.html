@@ -390,7 +390,7 @@
         </div>
       </div>
       <div id="share-panel" class="hidden">
-        <p class="muted">Share this car as read-only: anyone with the link can view this car, its parts and plans, without signing in. They can’t edit anything or see your other cars. Maintenance records are never shared — they stay private even when sharing is on.</p>
+        <p class="muted">Share this car as read-only: anyone with the link can view this car, its parts and plans, without signing in. They can’t edit anything or see your other cars. Maintenance records and reminders are never shared — they stay private even when sharing is on.</p>
         <div id="share-followers" class="muted"></div>
         <div id="share-on" class="hidden">
           <input id="share-link" readonly>
@@ -428,6 +428,7 @@
         <div class="total"><span class="total-num" id="total-planned">£0</span><span class="total-label">Planned estimate</span></div>
         <div class="total"><span class="total-num" id="total-next">—</span><span class="total-label">Next mod up</span></div>
       </div>
+      <p id="reminder-summary" class="reminder-summary hidden"></p>
     </section>
 
     <!-- Photos -->
@@ -474,6 +475,7 @@
         <option value="parts" selected>Parts tracker</option>
         <option value="plans">Mod plans</option>
         <option value="maintenance">Maintenance</option>
+        <option value="reminders">Reminders</option>
         <option value="finder">Parts finder</option>
         <option value="similar">Similar cars</option>
       </select>
@@ -644,6 +646,33 @@
       <p class="muted">Service kits for this exact car — oil, oil filter, air filter, fuel filter and the rest. We try to fetch real eBay UK listings live, cheapest first; if eBay blocks the search, use the links instead — prices are on the seller’s page.</p>
       <div class="row"><button id="find-service-kits" class="btn primary" type="button">Find service kits for this car</button></div>
       <div id="service-kit-results"></div>
+      </div>
+    </section>
+
+    <!-- Reminders -->
+    <section id="tab-reminders" class="card tabpane hidden collapsible" data-collapse-section="reminders">
+      <div class="row between collapse-head">
+        <button type="button" class="collapse-toggle" data-collapse-toggle="reminders" aria-expanded="true" aria-controls="tab-reminders-body">
+          <span class="collapse-chevron" aria-hidden="true">▾</span>
+          <span class="collapse-title">Reminders</span>
+        </button>
+        <button id="show-add-reminder" class="btn">+ Add a reminder</button>
+      </div>
+      <div class="collapse-body" id="tab-reminders-body">
+      <p class="muted">MOT, tax and service reminders for this car — private to you, never shown on share links. Reminders show here when you open the app — no emails or notifications yet.</p>
+      <div class="row"><button id="refresh-dates" class="btn" type="button">↻ Pull MOT &amp; tax dates from DVLA</button></div>
+      <p id="refresh-dates-status" class="muted"></p>
+      <form id="add-reminder-form" class="form-grid hidden">
+        <select name="type" required aria-label="Type">
+          <option value="">Type…</option>
+          <option>MOT</option><option>Tax</option><option>Service</option><option>Other</option>
+        </select>
+        <input name="due_date" type="date" required aria-label="Due date">
+        <input name="mileage" type="number" min="0" step="1" placeholder="Mileage (optional)">
+        <input name="note" placeholder="Note (optional)" class="span2" maxlength="200">
+        <button class="btn primary span2" type="submit">Add reminder</button>
+      </form>
+      <div id="reminder-list"></div>
       </div>
     </section>
 
