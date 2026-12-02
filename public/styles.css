@@ -368,10 +368,12 @@ input:focus, select:focus, textarea:focus {
 /* "Keep me logged in" row on the sign-in form — a proper tap target
    on iPhone, with the checkbox sized for a finger, not the text
    inputs' padding. */
-/* Car groups link at the bottom of the Community dropdown — a
-   full-width link to the separate /groups page, not another tab. */
-.community-groups-link {
-  display:block; text-align:center; margin-top:10px; text-decoration:none;
+/* "Car groups" tab button in the Community dropdown's tab row,
+   directly under Suggested builds — an anchor to the separate
+   /groups page, styled like the other tabs (not another pane). */
+a.community-tab {
+  display:flex; align-items:center; justify-content:center; text-align:center;
+  text-decoration:none;
 }
 /* Car groups page (/groups): group cards reuse the .part style;
    the create form stacks to one column on mobile like other forms. */

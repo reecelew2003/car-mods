@@ -830,7 +830,10 @@ $('#admin-link').addEventListener('click', closeUserMenu);
 // the top bar opens a dropdown with three panes — Following (the list
 // from GET /api/following), Suggested builds (other users' shared
 // builds, from GET /api/suggested-builds) and Find a user (the
-// username lookup).
+// username lookup) — plus a "Car groups" tab button between Suggested
+// builds and Find a user that navigates to the separate /groups page
+// (it is a link, not a pane, so it has no data-community-tab and is
+// not bound to showCommunityTab below).
 // It closes on tap-away or Escape, and when an "Open build" link is
 // chosen (it opens in a new tab). Follow/unfollow and profile views
 // stay inside the dropdown, so they do not close it.
@@ -876,7 +879,7 @@ document.addEventListener('click', (e) => {
   // "Open build" links open in a new tab — close the menu behind them.
   if (e.target.closest && e.target.closest('#community-menu a[target="_blank"]')) closeCommunityMenu();
 });
-document.querySelectorAll('.community-tab').forEach((b) => {
+document.querySelectorAll('.community-tab[data-community-tab]').forEach((b) => {
   b.addEventListener('click', () => showCommunityTab(b.dataset.communityTab));
 });
 
@@ -1254,8 +1257,8 @@ async function loadSuggested() {
 
 // ---- Car groups (/groups, a separate page) ------------------------------
 // Groups are a separate page, not another Community dropdown tab:
-// the Community dropdown has a "Car groups" link that navigates to
-// /groups. The page lists every group (member count, shared-build
+// the Community dropdown has a "Car groups" tab button, directly
+// under Suggested builds in the tab row, that navigates to /groups. The page lists every group (member count, shared-build
 // count, whether you are a member), lets you create a group — the
 // creator joins automatically — and lets you open a group to see its
 // members as @usernames only (never emails) and the shared builds of
