@@ -319,6 +319,28 @@ anything else.
   (signed in only, your own cars only — 401 when signed out, 404 for
   another user's car).
 
+## Importing a parts list
+
+On a car's page, the **Import parts** button (in the Parts tracker, next to "+ Add a part") opens a panel where you can paste a list from your notes app — one part per line — or upload a `.txt` or `.csv` file (read in your browser; the file itself is never uploaded). Pick a default status for the imported parts (Watching by default) and an optional default category, and the panel shows a live preview of what will be added, with a tick box per row so you can leave lines out. Tap **Import selected parts** to add the ticked rows.
+
+The format is forgiving — any of these lines works:
+
+```
+Milltek cat-back system — £800 — fitted
+HSD Dualtech Coilovers, 200, fitted
+Fx-001 alloys £800
+4D number plates
+Stage 2 tune — TRS, £240, wanted
+```
+
+- **Price:** a £ amount anywhere in the line (`£800`, `£1,200.50`), a bare number after a comma / dash (`Coilovers, 200`), or a bare number at the end of a line (`Brake discs 320`). Numbers that are part of a name are never treated as prices — `Stage 1`, `205/45R17` and `1.6 Turbo` stay in the name.
+- **Status:** a status word in the line (`fitted`, `ordered`, `delivered`, `wanted`, `watching`, or `installed` for fitted) sets that part's status, overriding the default; it is stripped from the name.
+- **Category:** a category word as its own comma / dash field sets that part's category; otherwise the default category applies.
+- **Skipped lines:** blank lines are ignored. A line with no part name left (e.g. just `£`, or `---`) is listed under the preview as skipped, with the reason, so you can fix it before importing.
+- **Nothing is invented:** if the text has no price, seller or date, the part is added with those blank — no price, seller, order ref, tracking ref or date is ever guessed, and imported parts are not linked to a plan. At most 100 parts per import.
+
+The endpoint is `POST /api/cars/:carId/parts/bulk` (signed in only, your own cars only — 401 when signed out, 404 for another user's car; every row is validated before anything is added, so a bad row never half-imports the list).
+
 ## Photos — add photos to a build
 
 On a car's page, the **Photos** section (above the Section dropdown) lets the owner add photos of the build.
@@ -466,7 +488,10 @@ vehicle, and it never scrapes a reg-check website.
   tracking ref, dates, notes. Status stepper
   Watching → Wanted → Ordered → Delivered → Fitted; moving to Ordered /
   Delivered / Fitted stamps that date automatically. Search and
-  status/category filters. Edit price/notes, delete.
+  status/category filters. Edit price/notes, delete. **Import parts:**
+  paste a list from a notes app (or upload a .txt / .csv file) with the
+  **Import parts** button next to "+ Add a part" — see "Importing a parts
+  list" below.
 - **Mod plans per car:** title, category, priority, estimated cost, target
   date, status (Idea / Researching / Ready to buy / In progress / Done),
   notes. Parts can be linked to a plan; each plan shows fitted progress
@@ -537,7 +562,7 @@ vehicle, and it never scrapes a reg-check website.
   `GET /api/similar-cars?carId=<id>` (signed in only — builds eBay /
   Facebook Marketplace / AutoTrader searches for cars similar to
   one of your cars; link-outs only, see "Similar cars for sale"),
-  `GET/POST /api/cars/:carId/parts`, `PATCH/DELETE /api/parts/:id`,
+  `GET/POST /api/cars/:carId/parts`, `POST /api/cars/:carId/parts/bulk` (import a list, at most 100 parts), `PATCH/DELETE /api/parts/:id`,
   `GET/POST /api/cars/:carId/plans`, `PATCH/DELETE /api/plans/:id`,
   `GET/POST /api/cars/:carId/maintenance`, `PATCH/DELETE /api/maintenance/:id`,
   `GET/POST /api/cars/:carId/photos`, `PATCH/DELETE /api/photos/:id`,

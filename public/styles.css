@@ -109,6 +109,19 @@ input:focus, select:focus, textarea:focus {
   box-shadow:0 0 0 3px rgba(255,122,24,.3);
 }
 .form-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+/* Import parts from a notepad list */
+.import-panel { margin-top:12px; padding:14px; border:1px solid var(--border); border-radius:12px; background:var(--card2); }
+.import-panel h4 { margin:0 0 8px; }
+.import-panel textarea { min-height:150px; resize:vertical; margin-top:8px; font-family:inherit; }
+.import-panel label { display:block; font-size:13px; color:var(--muted); }
+.import-panel label input, .import-panel label select { margin-top:6px; }
+.import-format code { background:#151830; border:1px solid var(--border); border-radius:6px; padding:1px 6px; font-size:13px; }
+.import-preview-scroll { overflow-x:auto; margin-top:8px; }
+.import-table td:first-child, .import-table th:first-child { width:34px; }
+.import-table input[type="checkbox"] { width:auto; accent-color:var(--accent); }
+.import-skipped { margin:4px 0 12px; padding-left:20px; font-size:13px; color:var(--muted); }
+.import-skipped li { margin-bottom:4px; }
+@media (max-width:640px) { .import-panel .form-grid { grid-template-columns:1fr; } }
 /* My Profile: labelled social-link fields in the form grid */
 #socials-form label { display:block; font-size:13px; color:var(--muted); }
 #socials-form label input { margin-top:6px; }

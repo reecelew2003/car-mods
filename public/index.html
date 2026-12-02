@@ -287,7 +287,10 @@
     <section id="tab-parts" class="card tabpane">
       <div class="row between">
         <h3>Parts</h3>
-        <button id="show-add-part" class="btn">+ Add a part</button>
+        <div class="row">
+          <button id="show-import-parts" class="btn">Import parts</button>
+          <button id="show-add-part" class="btn">+ Add a part</button>
+        </div>
       </div>
       <p class="muted">Move a part through Watching → Wanted → Ordered → Delivered → Fitted. Dates are stamped automatically when a part reaches Ordered, Delivered or Fitted.</p>
       <form id="add-part-form" class="form-grid hidden">
@@ -312,6 +315,46 @@
         <input name="notes" placeholder="Notes" class="span2">
         <button class="btn primary span2" type="submit">Add part</button>
       </form>
+      <div id="import-parts-panel" class="import-panel hidden">
+        <h4>Import parts from a list</h4>
+        <p class="muted">Paste a list from your notes app — one part per line — or upload a .txt or .csv file. Prices and statuses in the text are picked up automatically; anything not in the text is left blank, never guessed.</p>
+        <p class="muted import-format">Format examples — each of these works:<br>
+          <code>Milltek cat-back system — £800 — fitted</code><br>
+          <code>HSD Dualtech Coilovers, 200, fitted</code><br>
+          <code>Fx-001 alloys £800</code><br>
+          <code>4D number plates</code><br>
+          <button type="button" id="import-example" class="btn small">Fill in an example list</button>
+        </p>
+        <textarea id="import-text" rows="8" placeholder="Milltek cat-back system — £800 — fitted&#10;HSD Dualtech Coilovers, 200, fitted&#10;Fx-001 alloys £800&#10;4D number plates"></textarea>
+        <div class="form-grid">
+          <label>Upload a file (.txt or .csv)
+            <input id="import-file" type="file" accept=".txt,.csv,text/plain,text/csv">
+          </label>
+          <label>Default status for imported parts
+            <select id="import-default-status">
+              <option value="watching" selected>Watching</option><option value="wanted">Wanted</option>
+              <option value="ordered">Ordered</option><option value="delivered">Delivered</option>
+              <option value="fitted">Fitted</option>
+            </select>
+          </label>
+          <label>Default category (optional)
+            <select id="import-default-category">
+              <option value="">No category</option>
+              <option>Engine</option><option>Suspension</option><option>Brakes</option>
+              <option>Wheels &amp; tyres</option><option>Exhaust</option><option>Intake</option>
+              <option>Exterior</option><option>Interior</option><option>Drivetrain</option>
+              <option>Electrical</option><option>Diagnostics</option><option>Other</option>
+            </select>
+          </label>
+        </div>
+        <p id="import-summary" class="muted"></p>
+        <div id="import-preview"></div>
+        <div class="row">
+          <button id="import-confirm" class="btn primary" type="button">Import selected parts</button>
+          <button id="import-cancel" class="btn" type="button">Cancel</button>
+        </div>
+        <p id="import-status" class="muted"></p>
+      </div>
       <div class="row filters">
         <input id="part-search" placeholder="Search parts…">
         <select id="part-filter-status">

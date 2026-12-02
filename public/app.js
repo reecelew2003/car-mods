@@ -2281,6 +2281,205 @@ $('#delete-car').onclick = async () => {
   loadCars();
 };
 
+// ---- Import parts from a notepad list ------------------------------------
+// Paste or upload a list, one part per line. The parser is forgiving but
+// never invents anything: a price, status or category is only set when
+// the text actually says so — anything missing stays blank / default.
+const IMPORT_CATEGORIES = ['Engine', 'Suspension', 'Brakes', 'Wheels & tyres', 'Exhaust', 'Intake', 'Exterior', 'Interior', 'Drivetrain', 'Electrical', 'Diagnostics', 'Other'];
+const IMPORT_STATUS_WORDS = { watching: 'watching', wanted: 'wanted', ordered: 'ordered', delivered: 'delivered', fitted: 'fitted', installed: 'fitted' };
+let importRows = [];
+
+// A price token: "£800", "GBP 800", or a bare number like "800" / "1,200.50".
+// Returns pence, or null when the token is not a price.
+function parseImportPriceToken(token) {
+  const t = String(token || '').trim();
+  let m = t.match(/^£\s*([\d,]+(?:\.\d{1,2})?)$/) || t.match(/^gbp\s+([\d,]+(?:\.\d{1,2})?)$/i) || t.match(/^([\d,]+(?:\.\d{1,2})?)$/);
+  if (!m) return null;
+  const pence = Math.round(parseFloat(m[1].replace(/,/g, '')) * 100);
+  return Number.isFinite(pence) && pence >= 0 ? pence : null;
+}
+
+// Parse one line into { row } or { skipped, reason }. defaultStatus /
+// defaultCategory come from the panel; a status or category written in
+// the line itself wins over the defaults.
+function parseImportLine(rawLine, defaultStatus, defaultCategory) {
+  let line = String(rawLine || '').trim();
+  if (!line) return null; // blank lines are ignored, not skipped
+  if (/£(?!\s*\d)/.test(line)) return { skipped: rawLine, reason: 'Price looks incomplete (£ with no amount)' };
+
+  let name = line, pricePence = null, status = defaultStatus || 'watching', category = defaultCategory || null;
+  // Pull a £ price out of the whole line first — before any splitting —
+  // so a thousands separator ("£1,200.50") is never mistaken for a
+  // comma-separated field.
+  const poundFirst = line.match(/£\s*([\d,]+(?:\.\d{1,2})?)/);
+  if (poundFirst) { pricePence = Math.round(parseFloat(poundFirst[1].replace(/,/g, '')) * 100); line = line.replace(poundFirst[0], ' '); }
+
+  const takePrice = (seg) => { const p = parseImportPriceToken(seg); if (p !== null && pricePence === null) { pricePence = p; return true; } return false; };
+  const takeStatus = (seg) => {
+    const w = seg.replace(/^[([]|[)\]]$/g, '').trim().toLowerCase();
+    if (IMPORT_STATUS_WORDS[w]) { status = IMPORT_STATUS_WORDS[w]; return true; }
+    return false;
+  };
+
+  // Split "Name, 200, fitted" / "Name - 800 - fitted" into segments;
+  // a plain line stays one segment and is handled below. Extra segments
+  // that are neither a price, a status nor a category are part of the
+  // name, rejoined with the same separator that was in the text.
+  const useCommas = line.includes(',');
+  const segments = useCommas
+    ? line.split(',').map((s) => s.trim()).filter(Boolean)
+    : (/\s+[-–—]\s+/.test(line) ? line.split(/\s+[-–—]\s+/).map((s) => s.trim()).filter(Boolean) : [line]);
+  const joiner = useCommas ? ', ' : ' — ';
+  if (segments.length > 1) {
+    name = segments[0];
+    for (const seg of segments.slice(1)) {
+      if (takeStatus(seg) || takePrice(seg)) continue;
+      const cat = IMPORT_CATEGORIES.find((c) => c.toLowerCase() === seg.toLowerCase());
+      if (cat) { category = cat; continue; }
+      name += joiner + seg; // an extra bit of the name, e.g. "sports cat"
+    }
+  } else {
+    // Single segment: a bare number at the very end ("Coilovers 200").
+    // Numbers that are part of the name — "Stage 1", "205/45R17",
+    // "1.6 Turbo" — are never treated as prices: they are mid-line,
+    // tiny, or not a bare trailing number.
+    if (pricePence === null) {
+      const tail = line.match(/\s(\d[\d,]*(?:\.\d{1,2})?)\s*$/);
+      if (tail) {
+        const amount = parseFloat(tail[1].replace(/,/g, ''));
+        const before = line.slice(0, tail.index).trim().split(/\s+/).pop()?.toLowerCase();
+        if (amount >= 10 && !['stage', 'mk', 'mark', 'version', 'v'].includes(before)) {
+          pricePence = Math.round(amount * 100); line = line.slice(0, tail.index);
+        }
+      }
+    }
+    // …and a status word at the start, end, or in brackets.
+    const paren = line.match(/\((fitted|delivered|ordered|wanted|watching|installed)\)/i);
+    if (paren) { status = IMPORT_STATUS_WORDS[paren[1].toLowerCase()]; line = line.replace(paren[0], ' '); }
+    const trailing = line.match(/\b(fitted|delivered|ordered|wanted|watching|installed)\s*$/i);
+    if (trailing) { status = IMPORT_STATUS_WORDS[trailing[1].toLowerCase()]; line = line.slice(0, trailing.index); }
+    else {
+      const leading = line.match(/^(fitted|delivered|ordered|wanted|watching|installed)\b\s*[-–—]?\s*/i);
+      if (leading) { status = IMPORT_STATUS_WORDS[leading[1].toLowerCase()]; line = line.slice(leading[0].length); }
+    }
+    name = line;
+  }
+
+  // Safety net for multi-segment lines where the price or status sat in
+  // the first segment ("Fitted coilovers, £800"): pull them out of the
+  // name the same way. Harmless on single-segment lines — already done.
+  if (pricePence === null) {
+    const pound = name.match(/£\s*([\d,]+(?:\.\d{1,2})?)/);
+    if (pound) { pricePence = Math.round(parseFloat(pound[1].replace(/,/g, '')) * 100); name = name.replace(pound[0], ' '); }
+    else {
+      const tail = name.match(/\s(\d[\d,]*(?:\.\d{1,2})?)\s*$/);
+      if (tail) {
+        const amount = parseFloat(tail[1].replace(/,/g, ''));
+        const before = name.slice(0, tail.index).trim().split(/\s+/).pop()?.toLowerCase();
+        if (amount >= 10 && !['stage', 'mk', 'mark', 'version', 'v'].includes(before)) {
+          pricePence = Math.round(amount * 100); name = name.slice(0, tail.index);
+        }
+      }
+    }
+  }
+  const parenName = name.match(/\((fitted|delivered|ordered|wanted|watching|installed)\)/i);
+  if (parenName) { status = IMPORT_STATUS_WORDS[parenName[1].toLowerCase()]; name = name.replace(parenName[0], ' '); }
+  const trailingName = name.match(/\b(fitted|delivered|ordered|wanted|watching|installed)\s*$/i);
+  if (trailingName) { status = IMPORT_STATUS_WORDS[trailingName[1].toLowerCase()]; name = name.slice(0, trailingName.index); }
+  else {
+    const leadingName = name.match(/^(fitted|delivered|ordered|wanted|watching|installed)\b\s*[-–—]?\s*/i);
+    if (leadingName) { status = IMPORT_STATUS_WORDS[leadingName[1].toLowerCase()]; name = name.slice(leadingName[0].length); }
+  }
+
+  name = name.replace(/\(\s*\)/g, '').replace(/[\s,;–—-]+$/g, '').replace(/^[\s,;–—-]+/g, '').replace(/\s+/g, ' ').trim();
+  if (!name || /^[^A-Za-z0-9]+$/.test(name)) return { skipped: rawLine, reason: 'No part name left in this line' };
+  return { row: { name, price_pence: pricePence, status, category, selected: true } };
+}
+
+function parseImportText(text, defaultStatus, defaultCategory) {
+  const rows = [], skipped = [];
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    if (!rawLine.trim()) continue;
+    const parsed = parseImportLine(rawLine, defaultStatus, defaultCategory);
+    if (!parsed) continue;
+    if (parsed.row) rows.push(parsed.row);
+    else skipped.push(parsed);
+  }
+  return { rows, skipped };
+}
+
+const IMPORT_EXAMPLE = [
+  'Milltek cat-back system — £800 — fitted',
+  'HSD Dualtech Coilovers, 200, fitted',
+  'Fx-001 alloys £800',
+  '4D number plates',
+  'Stage 2 tune — TRS, £240, wanted',
+].join('\n');
+
+function renderImportPreview() {
+  const text = $('#import-text').value;
+  const { rows, skipped } = parseImportText(text, $('#import-default-status').value, $('#import-default-category').value || null);
+  importRows = rows;
+  const partsWord = (n) => n + (n === 1 ? ' part' : ' parts');
+  $('#import-summary').textContent = text.trim()
+    ? `${partsWord(rows.length)} ready to import${skipped.length ? `, ${skipped.length} line${skipped.length === 1 ? '' : 's'} skipped` : ''}.`
+    : 'Paste or upload a list to see a preview.';
+  const tableHtml = rows.length ? `<div class="import-preview-scroll"><table class="admin-table import-table">
+      <thead><tr><th></th><th>Part</th><th>Price</th><th>Status</th></tr></thead>
+      <tbody>${rows.map((r, i) => `<tr>
+        <td><input type="checkbox" data-import-row="${i}" ${r.selected ? 'checked' : ''}></td>
+        <td>${esc(r.name)}${r.category ? `<div class="meta">${esc(r.category)}</div>` : ''}</td>
+        <td>${gbp(r.price_pence)}</td><td>${esc(r.status)}</td></tr>`).join('')}
+      </tbody></table></div>` : '';
+  const skippedHtml = skipped.length ? `<p class="muted">Skipped lines — fix these in the text above if you want them added:</p><ul class="import-skipped">${
+      skipped.map((s) => `<li>${esc(s.skipped)} — ${esc(s.reason)}</li>`).join('')}</ul>` : '';
+  $('#import-preview').innerHTML = tableHtml + skippedHtml;
+  document.querySelectorAll('[data-import-row]').forEach((box) => {
+    box.onchange = () => { importRows[Number(box.dataset.importRow)].selected = box.checked; renderImportSummaryOnly(); };
+  });
+  $('#import-confirm').disabled = !rows.some((r) => r.selected);
+}
+
+function renderImportSummaryOnly() {
+  const n = importRows.filter((r) => r.selected).length;
+  $('#import-summary').textContent = `${n} part${n === 1 ? '' : 's'} selected to import.`;
+  $('#import-confirm').disabled = n === 0;
+}
+
+$('#show-import-parts').onclick = () => {
+  const panel = $('#import-parts-panel');
+  panel.classList.toggle('hidden');
+  if (!panel.classList.contains('hidden')) { $('#add-part-form').classList.add('hidden'); renderImportPreview(); $('#import-text').focus(); }
+};
+$('#import-cancel').onclick = () => { $('#import-parts-panel').classList.add('hidden'); $('#import-text').value = ''; $('#import-file').value = ''; $('#import-status').textContent = ''; renderImportPreview(); };
+$('#import-example').onclick = () => { $('#import-text').value = IMPORT_EXAMPLE; renderImportPreview(); };
+$('#import-text').addEventListener('input', renderImportPreview);
+$('#import-default-status').addEventListener('change', renderImportPreview);
+$('#import-default-category').addEventListener('change', renderImportPreview);
+$('#import-file').addEventListener('change', (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  if (file.size > 256 * 1024) { $('#import-status').textContent = 'That file is too big — keep it under 256 KB.'; return; }
+  const reader = new FileReader();
+  reader.onload = () => { $('#import-text').value = String(reader.result || ''); renderImportPreview(); };
+  reader.onerror = () => { $('#import-status').textContent = 'Could not read that file — try pasting the list instead.'; };
+  reader.readAsText(file);
+});
+$('#import-confirm').onclick = async () => {
+  const selected = importRows.filter((r) => r.selected).map((r) => ({ name: r.name, price_pence: r.price_pence, status: r.status, category: r.category }));
+  if (!selected.length) { alert('Tick at least one part in the preview first.'); return; }
+  const btn = $('#import-confirm');
+  btn.disabled = true;
+  try {
+    const res = await api(`/api/cars/${selectedCarId}/parts/bulk`, 'POST', { parts: selected });
+    $('#import-status').textContent = `Added ${res.added} part${res.added === 1 ? '' : 's'} to the tracker.`;
+    $('#import-text').value = ''; $('#import-file').value = '';
+    renderImportPreview();
+    loadSelected();
+  } catch (err) { alert(err.message); }
+  finally { btn.disabled = false; }
+};
+
 $('#show-add-part').onclick = () => $('#add-part-form').classList.toggle('hidden');
 $('#add-part-form').addEventListener('submit', async (e) => {
   e.preventDefault();

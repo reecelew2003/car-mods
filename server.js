@@ -1916,6 +1916,37 @@ app.post('/api/cars/:carId/parts', dbRequired, requireAuth, asyncHandler(async (
   res.status(201).json(rows[0]);
 }));
 
+app.post('/api/cars/:carId/parts/bulk', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const c = await ownCar(req.user.id, req.params.carId);
+  if (!c) return res.status(404).json({ error: 'Car not found.' });
+  const list = (req.body || {}).parts;
+  if (!Array.isArray(list) || !list.length) return res.status(400).json({ error: 'Send a list of parts to import.' });
+  if (list.length > 100) return res.status(400).json({ error: 'Import at most 100 parts at a time.' });
+  // Validate everything up front so a bad row never half-imports the list.
+  const clean = [];
+  for (const item of list) {
+    const b = item || {};
+    const name = typeof b.name === 'string' ? b.name.trim() : '';
+    if (!name) return res.status(400).json({ error: 'Every part needs a name.' });
+    const status = b.status || 'watching';
+    if (!PART_STATUSES.includes(status)) return res.status(400).json({ error: "That status isn't recognised." });
+    const price = toIntOrNull(b.price_pence);
+    if (price !== null && (!Number.isFinite(price) || price < 0)) return res.status(400).json({ error: 'Prices must be £0 or more.' });
+    clean.push({ name, category: toStrOrNull(b.category), price_pence: price, status });
+  }
+  const rows = [];
+  for (const p of clean) {
+    const { rows: inserted } = await pool.query(
+      `INSERT INTO parts (car_id, name, category, price_pence, status)
+       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [req.params.carId, p.name, p.category, p.price_pence, p.status]);
+    rows.push(inserted[0]);
+  }
+  // Imported parts are never linked to a plan, and no seller, order ref,
+  // tracking ref or dates are invented — only what was in the pasted list.
+  res.status(201).json({ added: rows.length, parts: rows });
+}));
+
 app.patch('/api/parts/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const b = req.body || {};
   const car = await ownCarForPart(req.user.id, req.params.id);
