@@ -399,3 +399,8 @@ a.community-tab {
 #auth-form .remember-row { display:flex; align-items:flex-start; gap:10px; padding:6px 2px; cursor:pointer; font-size:14px; line-height:1.4; }
 #auth-form .remember-row input[type="checkbox"] { flex:none; width:20px; height:20px; min-width:20px; padding:0; margin:2px 0 0; accent-color:#f59e0b; cursor:pointer; }
 #auth-view { border-top:3px solid transparent; border-image:var(--grad) 1; }
+/* Comments on shared builds: long comments wrap (and keep the line
+   breaks the commenter typed) instead of overflowing on mobile. */
+.comment-card .comment-body { white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
+#share-comment-input { min-height:80px; resize:vertical; font-family:inherit; }
+#share-comment-count { margin-left:auto; }

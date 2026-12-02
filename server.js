@@ -11,7 +11,11 @@
 // unguessable share token and a link /share/<token>. Anyone with that
 // link can VIEW that one car (parts + plans) read-only, without signing
 // in. Turning sharing off (or regenerating the token) revokes the old
-// link. There is no public (signed-out) list of other users' cars —
+// link. Comments are the one thing a visitor can add to a shared
+// build: anyone with the link can read them, signed-in users can post
+// one (GET/POST /api/share/:token/comments), and a comment can be
+// deleted by its author or by the build owner (DELETE /api/comments/:id).
+// There is no public (signed-out) list of other users' cars —
 // discovery is signed-in only, via the Suggested builds tab in the
 // Community dropdown (GET /api/suggested-builds), which lists only
 // cars other users currently share. Car groups (GET /api/groups,
@@ -317,6 +321,14 @@ async function initDb() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_group_announcements_group_id ON group_announcements(group_id);
+    CREATE TABLE IF NOT EXISTS comments (
+      id SERIAL PRIMARY KEY,
+      car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_comments_car_id ON comments(car_id);
     CREATE TABLE IF NOT EXISTS parts (
       id SERIAL PRIMARY KEY,
       car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
@@ -1547,6 +1559,9 @@ app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
   const { rows: countRows } = await pool.query(
     'SELECT COUNT(*)::int AS n FROM follows WHERE car_id = $1', [car.id]);
   const followerCount = countRows[0].n;
+  const { rows: commentCountRows } = await pool.query(
+    'SELECT COUNT(*)::int AS n FROM comments WHERE car_id = $1', [car.id]);
+  const commentCount = commentCountRows[0].n;
   let following = false;
   let followers = null;
   if (req.user) {
@@ -1563,7 +1578,90 @@ app.get('/api/share/:token', dbRequired, asyncHandler(async (req, res) => {
   // Never expose the owner's email (or user_id) on a public view.
   const { user_id, owner_social_links, ...publicCar } = car;
   const socials = cleanStoredSocials(owner_social_links);
-  res.json({ car: publicCar, parts: parts.rows, plans: plans.rows, photos: photos.rows.map(photoMeta), owner_username: car.owner_username || null, socials, follower_count: followerCount, following, followers });
+  res.json({ car: publicCar, parts: parts.rows, plans: plans.rows, photos: photos.rows.map(photoMeta), owner_username: car.owner_username || null, socials, follower_count: followerCount, following, followers, comment_count: commentCount });
+}));
+
+// ---- Comments on shared builds ------------------------------------------
+// Anyone with a share link can READ comments on that build; only
+// signed-in users can post one, and a comment can be deleted by its
+// author or by the build owner — nobody else. Comments are the only
+// thing a share-link visitor can add: the rest of the share view
+// stays read-only. A comment is only visible while the car stays
+// shared — unsharing (or regenerating the link) makes the comments
+// endpoints return 404, and deleting the car deletes its comments
+// (ON DELETE CASCADE). Only @usernames are ever returned, never
+// emails or user_ids; `can_delete` tells the viewer whether they
+// may delete a comment, so the frontend never needs an id to decide.
+async function sharedCarByToken(token) {
+  const { rows } = await pool.query(
+    'SELECT * FROM cars WHERE share_token = $1 AND shared = TRUE', [token]);
+  return rows[0] || null;
+}
+function parseCommentBody(v) {
+  if (v === '' || v === null || v === undefined) return undefined;
+  const body = String(v).trim();
+  if (body.length < 1 || body.length > 1000) return undefined;
+  return body;
+}
+function commentJson(row, viewerId, ownerId) {
+  const canDelete = viewerId != null && (Number(viewerId) === Number(row.user_id) || Number(viewerId) === Number(ownerId));
+  return {
+    id: row.id,
+    body: row.body,
+    posted_by_username: row.posted_by_username || null,
+    created_at: row.created_at,
+    can_delete: canDelete,
+  };
+}
+const commentCreateRate = new Map(); // userId -> [timestamps]
+function commentCreateAllowed(userId) {
+  const now = Date.now();
+  const recent = (commentCreateRate.get(userId) || []).filter((t) => now - t < 3600 * 1000);
+  if (recent.length >= 10) return false;
+  recent.push(now);
+  commentCreateRate.set(userId, recent);
+  return true;
+}
+
+app.get('/api/share/:token/comments', dbRequired, asyncHandler(async (req, res) => {
+  const car = await sharedCarByToken(req.params.token);
+  if (!car) return res.status(404).json({ error: 'This share link is not available. It may have been turned off.' });
+  const { rows } = await pool.query(
+    `SELECT cm.id, cm.car_id, cm.user_id, cm.body, cm.created_at, u.username AS posted_by_username
+     FROM comments cm LEFT JOIN users u ON u.id = cm.user_id
+     WHERE cm.car_id = $1
+     ORDER BY cm.created_at DESC, cm.id DESC`,
+    [car.id]);
+  const viewerId = req.user ? req.user.id : null;
+  res.json(rows.map((r) => commentJson(r, viewerId, car.user_id)));
+}));
+
+app.post('/api/share/:token/comments', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const car = await sharedCarByToken(req.params.token);
+  if (!car) return res.status(404).json({ error: 'This share link is not available. It may have been turned off.' });
+  const body = parseCommentBody((req.body || {}).body);
+  if (body === undefined) return res.status(400).json({ error: 'Write a comment (up to 1000 characters).' });
+  if (!commentCreateAllowed(req.user.id)) return res.status(429).json({ error: 'Too many comments posted — please wait a while and try again.' });
+  const { rows } = await pool.query(
+    `INSERT INTO comments (car_id, user_id, body) VALUES ($1, $2, $3)
+     RETURNING id, car_id, user_id, body, created_at`,
+    [car.id, req.user.id, body]);
+  res.status(201).json(commentJson({ ...rows[0], posted_by_username: req.user.username || null }, req.user.id, car.user_id));
+}));
+
+app.delete('/api/comments/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const commentId = Number(req.params.id);
+  if (!commentId) return res.status(404).json({ error: 'Comment not found.' });
+  const { rows } = await pool.query(
+    `SELECT cm.id, cm.car_id, cm.user_id, c.user_id AS owner_id
+     FROM comments cm JOIN cars c ON c.id = cm.car_id WHERE cm.id = $1`, [commentId]);
+  const comment = rows[0];
+  if (!comment) return res.status(404).json({ error: 'Comment not found.' });
+  const isAuthor = Number(comment.user_id) === Number(req.user.id);
+  const isOwner = Number(comment.owner_id) === Number(req.user.id);
+  if (!isAuthor && !isOwner) return res.status(403).json({ error: 'Only the person who wrote the comment, or the owner of the build, can delete it.' });
+  await pool.query('DELETE FROM comments WHERE id = $1', [commentId]);
+  res.json({ deleted: true, id: commentId });
 }));
 
 // ---- Follows: follow a shared build, Following feed ---------------------

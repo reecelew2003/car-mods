@@ -30,6 +30,16 @@ Car Mods app, rebuilt as standalone deployable code.
   off immediately. Order and tracking refs are withheld from shared
   views. Maintenance records are never shown on shared views at all —
   no costs, garages or service history leak through a share link.
+  Comments are the one thing a visitor can add to a shared build:
+  anyone with the link can read them, signed-in users can post one
+  (up to 1000 characters) from the Comments section at the bottom of
+  the shared build, and a comment can be deleted by the person who
+  wrote it or by the owner of the build (delete asks first). Comments
+  show the commenter's @username only, newest first, with a comment
+  count next to the Follow button. Signed-out visitors see the
+  comments and a "Log in to comment" prompt instead of the box.
+  If the owner stops sharing, the comments disappear with the build,
+  and deleting a car deletes its comments.
   The owner's social links (only the ones they set on their My
   Profile page) are shown on the shared build next to the
   **Follow this build** button, as clickable links opening in a new
@@ -632,7 +642,10 @@ vehicle, and it never scrapes a reg-check website.
   `GET/POST/PATCH/DELETE /api/cars` (owner only),
   `POST /api/cars/:id/share`, `POST /api/cars/:id/unshare`,
   `POST /api/cars/:id/regenerate-share`,
-  `GET /api/share/:token` (public, read-only — returns the shared car, parts, plans, photos, owner @username, the owner's social links, follower count and the viewer's follow state),
+  `GET /api/share/:token` (public, read-only — returns the shared car, parts, plans, photos, owner @username, the owner's social links, follower count, comment count and the viewer's follow state),
+  `GET /api/share/:token/comments` (public — anyone with the share link can read the comments, newest first; @usernames only, never emails),
+  `POST /api/share/:token/comments` (signed in only — post a comment on a shared build, up to 1000 characters, limited to 10 per user per hour),
+  `DELETE /api/comments/:id` (signed in only — the comment's author, or the owner of the build, only),
   `GET /api/admin/stats` (admin only — 403 for everyone else),
   `POST /api/feedback` (signed in only — send feedback),
   `GET /api/admin/feedback` (admin only — list submitted feedback),

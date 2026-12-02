@@ -2608,7 +2608,7 @@ async function loadShare(token) {
       <section class="card spec">
         <h2>${esc(title)}</h2>
         <p class="muted">${ownerLine} · ${followerLine}</p>
-        <div class="row" id="share-follow-row">${followHtml}${shareSocialLinksHtml(data.socials)}</div>
+        <div class="row" id="share-follow-row">${followHtml}${shareSocialLinksHtml(data.socials)}<span class="muted" id="share-comment-count">💬 ${data.comment_count} comment${data.comment_count === 1 ? '' : 's'}</span></div>
         <p class="muted">${[fullEngineType(car.engine_type, car.induction), powerLabel(car.power_ps), car.colour].filter(Boolean).map(esc).join(' · ')}</p>
         ${car.notes ? `<p class="muted">${esc(car.notes)}</p>` : ''}
         <div class="totals">
@@ -2649,6 +2649,11 @@ async function loadShare(token) {
             <div class="meta">Linked parts: ${lf}/${linked.length} fitted</div>
           </div>`;
         }).join('') : '<p class="muted">No mod plans for this car yet.</p>'}
+      </section>
+      <section class="card">
+        <h3 id="share-comments-heading">Comments (${data.comment_count})</h3>
+        <div id="share-comments-list"><p class="muted">Loading…</p></div>
+        <div id="share-comment-form-wrap"></div>
       </section>`;
     // Shared-build photos: tap a thumbnail to view it larger.
     document.querySelectorAll('#share-content [data-share-photo]').forEach((img) => {
@@ -2673,8 +2678,91 @@ async function loadShare(token) {
         } catch (e) { alert(e.message); }
       };
     }
+    // Comments on this shared build — the one thing a visitor can
+    // add. Everyone with the link can read them; signed-in users
+    // can post; signed-out visitors get a log-in prompt instead.
+    loadShareComments(token, me, data);
   } catch (e) {
     $('#share-content').innerHTML = `<section class="card"><h3>Share link not available</h3><p class="muted">${esc(e.message)}</p><p><a href="/">Go to Car Mods</a></p></section>`;
+  }
+}
+
+// ---- Comments on a shared build ------------------------------------------
+// Newest first. Each comment shows the commenter's @username only
+// (never their email) and when it was posted. Delete buttons are
+// shown only where the server says the viewer may delete (its
+// author, or the build owner) — the server enforces it too.
+let shareComments = [];
+async function loadShareComments(token, me, shareData) {
+  const list = $('#share-comments-list');
+  const formWrap = $('#share-comment-form-wrap');
+  if (!list) return;
+  list.innerHTML = '<p class="muted">Loading…</p>';
+  // Comment form (signed-in) or log-in prompt (signed-out).
+  if (formWrap) {
+    if (me) {
+      formWrap.innerHTML = `
+        <div class="row" style="margin-top:12px">
+          <textarea id="share-comment-input" rows="3" maxlength="1000" placeholder="Write a comment… (up to 1000 characters)"></textarea>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button id="share-comment-post-btn" class="btn primary" type="button">Post comment</button>
+          <span id="share-comment-status" class="muted"></span>
+        </div>`;
+      const postBtn = $('#share-comment-post-btn');
+      postBtn.onclick = async () => {
+        const input = $('#share-comment-input');
+        const status = $('#share-comment-status');
+        const body = (input.value || '').trim();
+        if (!body) { if (status) status.textContent = 'Write a comment first.'; return; }
+        postBtn.disabled = true;
+        try {
+          await api('/api/share/' + encodeURIComponent(token) + '/comments', 'POST', { body });
+          input.value = '';
+          if (status) status.textContent = 'Comment posted.';
+          loadShareComments(token, me, shareData);
+        } catch (e) {
+          if (status) status.textContent = e.message;
+          postBtn.disabled = false;
+        }
+      };
+    } else {
+      formWrap.innerHTML = '<p class="muted" style="margin-top:12px"><a href="/">Log in to comment</a> on this build.</p>';
+    }
+  }
+  try {
+    const comments = await api('/api/share/' + encodeURIComponent(token) + '/comments');
+    shareComments = comments;
+    const heading = $('#share-comments-heading');
+    if (heading) heading.textContent = `Comments (${comments.length})`;
+    const countEl = $('#share-comment-count');
+    if (countEl) countEl.textContent = `💬 ${comments.length} comment${comments.length === 1 ? '' : 's'}`;
+    if (!comments.length) {
+      list.innerHTML = '<p class="muted">No comments yet — be the first to say something about this build.</p>';
+      return;
+    }
+    list.innerHTML = comments.map((c) => {
+      const posted = c.created_at ? new Date(c.created_at).toLocaleString('en-GB', {
+        weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit',
+      }) : '';
+      return `<div class="part comment-card">
+        <div class="row between"><h4>${c.posted_by_username ? '@' + esc(c.posted_by_username) : 'A Car Mods user'}</h4><span>${esc(posted)}</span></div>
+        <div class="comment-body">${esc(c.body)}</div>
+        ${c.can_delete ? `<div class="row"><button class="btn small danger" data-comment-delete="${c.id}" type="button">Delete</button></div>` : ''}
+      </div>`;
+    }).join('');
+    list.querySelectorAll('[data-comment-delete]').forEach((btn) => {
+      btn.onclick = async () => {
+        if (!window.confirm('Delete this comment? This can’t be undone.')) return;
+        try {
+          await api('/api/comments/' + btn.dataset.commentDelete, 'DELETE');
+          loadShareComments(token, me, shareData);
+        } catch (e) { alert(e.message); }
+      };
+    });
+  } catch (e) {
+    list.innerHTML = `<p class="muted">Comments could not be loaded just now (${esc(e.message)}).</p>`;
   }
 }
 
