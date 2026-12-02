@@ -470,6 +470,17 @@ Open the **🖼️ Gallery** link in the **Community** dropdown in the top bar, 
 - **Deleting:** only the person who posted a photo (or a site admin) can delete it, from the photo's larger view. Deleting a car does not delete its photo spots.
 - **Endpoints:** the Gallery reuses the photo-spot endpoints — `GET /api/photo-spots`, `POST /api/photo-spots` (a location is optional: both coordinates blank means no pin; one without the other, or an out-of-range value, is rejected), `GET /api/photo-spots/:id/photo`, `DELETE /api/photo-spots/:id`. The list response also carries `car_shared` and `car_share_path` for a linked car, so the Gallery can link to the shared build — the share token is never exposed for an unshared car.
 
+## Feed — news feed for followed builds
+
+Open the **📰 Feed** link in the **Community** dropdown in the top bar, or go to `/feed`. It lists recent activity on the builds you follow, newest first — what changed, on which build, and when.
+
+- **What shows up:** a part added ("@username added a part — Milltek cat-back system (£800)"), a part fitted, a mod plan added, a photo added to a build, and a comment posted on a build (with a short excerpt of the comment). Each item links to that shared build (**Open build**).
+- **Only followed, still-shared builds:** if an owner stops sharing their build, its updates disappear from the feed at once. Your own builds never appear in your own feed — you already see them in the garage.
+- **Derived, not invented:** the feed is built from the records that already exist (parts, plans, car photos, comments) for the last 90 days, capped at 50 items — there is no separate activity log to go stale. Only real timestamps and real values are used: a part's name and price if set, a plan's title and estimated cost, a photo's caption, a comment's text. The one inference is "fitted": a part counts as fitted in the feed when its status is fitted, it has a fitted date, and it was updated after it was added — a part created already fitted shows only as "added a part".
+- **Privacy:** only @usernames are shown, never emails; no maintenance, order/tracking refs or private cars ever appear.
+- **Empty feed:** "Nothing here yet — follow a shared build and its updates will show up here." with a button to browse Suggested builds.
+- **Endpoint:** `GET /api/feed` (signed in only — 401 when signed out).
+
 ## Service kit finder
 
 At the bottom of the **Maintenance** section, **Find service kits**
@@ -571,6 +582,7 @@ vehicle, and it never scrapes a reg-check website.
   car, @username, parts fitted / tracked and follower count, with an
   Open build link and Follow / Unfollow on each card; most-followed
   first, up to 20, signed-in users only — see "Sign-in and privacy" above.
+- **Feed:** a news feed for the builds you follow on a separate **Feed** page (`/feed`, linked from the **Community** dropdown) — parts added/fitted, plans added, photos added and comments posted on followed builds, newest first, last 90 days, up to 50 items; only builds that are still shared appear, and your own builds never do — see "Feed" above.
 - **Car groups:** join a car group on a separate page (`/groups`,
   linked from the **Community** dropdown) and see the group's members
   as @usernames and the shared builds of its members — private cars
@@ -681,6 +693,7 @@ vehicle, and it never scrapes a reg-check website.
   `POST /api/groups/:id/announcements`, `PATCH /api/groups/:id/announcements/:announcementId`, `DELETE /api/groups/:id/announcements/:announcementId` (signed in only — group admin, i.e. the creator, only),
   `GET/POST/DELETE /api/follows/:carId` (signed in only — follow status,
   follow, unfollow a shared build),
+  `GET /api/feed` (signed in only — news feed for followed builds, newest first, last 90 days, up to 50 items),
   `GET /api/cars/:id/followers` (owner only — who follows your car),
   `GET/POST/PATCH/DELETE /api/cars` (owner only),
   `POST /api/cars/:id/share`, `POST /api/cars/:id/unshare`,

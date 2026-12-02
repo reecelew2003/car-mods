@@ -642,6 +642,7 @@ function showAuth() {
   $('#groups-view').classList.add('hidden');
   $('#map-view').classList.add('hidden');
   $('#gallery-view').classList.add('hidden');
+  $('#feed-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   closeUserMenu();
   closeCommunityMenu();
@@ -670,6 +671,7 @@ function showApp(user) {
   $('#groups-view').classList.add('hidden');
   $('#map-view').classList.add('hidden');
   $('#gallery-view').classList.add('hidden');
+  $('#feed-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -834,10 +836,11 @@ $('#admin-link').addEventListener('click', closeUserMenu);
 // the top bar opens a dropdown with three panes — Following (the list
 // from GET /api/following), Suggested builds (other users' shared
 // builds, from GET /api/suggested-builds) and Find a user (the
-// username lookup) — plus a "Car groups" tab button between Suggested
-// builds and Find a user that navigates to the separate /groups page
-// (it is a link, not a pane, so it has no data-community-tab and is
-// not bound to showCommunityTab below).
+// username lookup) — plus "Car groups", "Feed", "Photo map" and
+// "Gallery" tab buttons that navigate to the separate /groups,
+// /feed, /map and /gallery pages (they are links, not panes, so
+// they have no data-community-tab and are not bound to
+// showCommunityTab below).
 // It closes on tap-away or Escape, and when an "Open build" link is
 // chosen (it opens in a new tab). Follow/unfollow and profile views
 // stay inside the dropdown, so they do not close it.
@@ -1276,6 +1279,83 @@ async function loadSuggested() {
   }
 }
 
+// ---- Feed (/feed, a separate page) --------------------------------------
+// News feed for the builds the viewer follows, from GET /api/feed —
+// newest first, last 90 days, capped at 50 by the server. Only
+// builds that are still shared appear, and the viewer's own cars
+// never do (the server excludes them). Each item links to the
+// read-only shared build. Only @usernames are shown, never emails.
+function showFeedView(user) {
+  currentUser = user;
+  $('#auth-view').classList.add('hidden');
+  $('#share-view').classList.add('hidden');
+  $('#admin-view').classList.add('hidden');
+  $('#app-view').classList.add('hidden');
+  $('#profile-view').classList.add('hidden');
+  $('#groups-view').classList.add('hidden');
+  $('#map-view').classList.add('hidden');
+  $('#gallery-view').classList.add('hidden');
+  $('#feed-view').classList.remove('hidden');
+  $('#user-bar').classList.remove('hidden');
+  setUserIdentity(user);
+  closeUserMenu();
+  closeCommunityMenu();
+  $('#admin-link').classList.toggle('hidden', !user.is_admin);
+  loadFeed();
+}
+
+function feedHeadline(item) {
+  const owner = item.owner_username ? '@' + item.owner_username : 'a Car Mods user';
+  const actor = item.actor_username ? '@' + item.actor_username : 'a Car Mods user';
+  const name = item.title ? ' — ' + item.title : '';
+  if (item.kind === 'part_added') return `${owner} added a part${name}${item.price_pence == null ? '' : ' (' + gbp(item.price_pence) + ')'}`;
+  if (item.kind === 'part_fitted') return `${owner} fitted a part${name}${item.price_pence == null ? '' : ' (' + gbp(item.price_pence) + ')'}`;
+  if (item.kind === 'plan_added') return `${owner} added a mod plan${name}${item.price_pence == null ? '' : ' (est. ' + gbp(item.price_pence) + ')'}`;
+  if (item.kind === 'photo_added') return `${owner} added a photo${item.title ? ' — “' + item.title + '”' : ''}`;
+  if (item.kind === 'comment') {
+    const excerpt = (item.detail || '').trim();
+    const short = excerpt.length > 160 ? excerpt.slice(0, 160) + '…' : excerpt;
+    // A comment on your own build reads as your own comment, not
+    // "@you commented on @you's build".
+    return actor === owner
+      ? `${owner} commented on their own build: “${short}”`
+      : `${actor} commented on ${owner}’s build: “${short}”`;
+  }
+  return `${owner} updated a part${name}`;
+}
+
+async function loadFeed() {
+  const box = $('#feed-list');
+  const err = $('#feed-error');
+  if (!box) return;
+  if (err) err.classList.add('hidden');
+  box.innerHTML = '<p class="muted">Loading…</p>';
+  try {
+    const list = await api('/api/feed');
+    if (!list.length) {
+      box.innerHTML = '<p class="muted">Nothing here yet — follow a shared build and its updates will show up here.</p><div class="row"><button id="feed-browse-suggested" class="btn primary" type="button">Browse Suggested builds</button></div>';
+      const btn = $('#feed-browse-suggested');
+      // Stop the click bubbling to the document tap-away handler,
+      // which closes the Community menu on any click outside it —
+      // without this the menu would open and close again at once.
+      if (btn) btn.onclick = (e) => { e.stopPropagation(); toggleCommunityMenu(); showCommunityTab('suggested'); };
+      return;
+    }
+    box.innerHTML = list.map((item) => {
+      const when = item.activity_at
+        ? new Date(item.activity_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : '';
+      return `<div class="part">
+        <div class="row between"><h4>${item.photo_id ? `<img class="car-thumb" src="/api/photos/${item.photo_id}" alt=""> ` : ''}${esc(feedHeadline(item))}</h4></div>
+        <div class="meta">${esc(item.car_title || 'A build')}${when ? ' · ' + esc(when) : ''}</div>
+        <div class="row"><a class="btn small primary" href="${esc(item.share_path)}" target="_blank" rel="noopener">Open build</a></div>
+      </div>`;
+    }).join('');
+  } catch (e) {
+    box.innerHTML = `<p class="muted">Your feed could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
 // ---- Car groups (/groups, a separate page) ------------------------------
 // Groups are a separate page, not another Community dropdown tab:
 // the Community dropdown has a "Car groups" tab button, directly
@@ -1308,6 +1388,7 @@ function showGroupsView(user, groupId) {
   $('#profile-view').classList.add('hidden');
   $('#map-view').classList.add('hidden');
   $('#gallery-view').classList.add('hidden');
+  $('#feed-view').classList.add('hidden');
   $('#groups-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -1981,6 +2062,7 @@ function showMapView(user) {
   $('#profile-view').classList.add('hidden');
   $('#groups-view').classList.add('hidden');
   $('#gallery-view').classList.add('hidden');
+  $('#feed-view').classList.add('hidden');
   $('#map-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -2315,6 +2397,7 @@ function showProfileView(user) {
   $('#groups-view').classList.add('hidden');
   $('#map-view').classList.add('hidden');
   $('#gallery-view').classList.add('hidden');
+  $('#feed-view').classList.add('hidden');
   $('#profile-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -3023,6 +3106,7 @@ async function loadShare(token) {
   $('#groups-view').classList.add('hidden');
   $('#map-view').classList.add('hidden');
   $('#gallery-view').classList.add('hidden');
+  $('#feed-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   const view = $('#share-view');
   view.classList.remove('hidden');
@@ -3778,6 +3862,15 @@ $('#finder-by-part').onclick = () => {
     try {
       const user = await api('/api/auth/me');
       showGalleryView(user);
+    } catch (e) {
+      showAuth();
+    }
+    return;
+  }
+  if (location.pathname === '/feed') {
+    try {
+      const user = await api('/api/auth/me');
+      showFeedView(user);
     } catch (e) {
       showAuth();
     }

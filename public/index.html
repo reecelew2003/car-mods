@@ -26,6 +26,7 @@
           <nav class="community-tabs" aria-label="Community">
             <button data-community-tab="following" class="community-tab active" type="button">Following</button>
             <button data-community-tab="suggested" class="community-tab" type="button">Suggested builds</button>
+            <a class="community-tab community-groups-tab" href="/feed" role="menuitem">📰 Feed</a>
             <a class="community-tab community-groups-tab" href="/groups" role="menuitem">Car groups</a>
             <a class="community-tab community-groups-tab" href="/map" role="menuitem">📍 Photo map</a>
             <a class="community-tab community-groups-tab" href="/gallery" role="menuitem">🖼️ Gallery</a>
@@ -282,6 +283,17 @@
     <h3>Shared photos</h3>
     <p class="muted">Newest first — tap a photo to see it larger.</p>
     <div id="gallery-grid" class="gallery-grid"><p class="muted">Loading…</p></div>
+  </section>
+
+  <!-- Feed — news feed for followed builds (shown at /feed, signed in) -->
+  <section id="feed-view" class="card hidden">
+    <div class="row between">
+      <h2>📰 Feed</h2>
+      <a class="btn" href="/">Back to garage</a>
+    </div>
+    <p class="muted">What’s new on the builds you follow — newest first. Only builds that are still shared appear here; if an owner stops sharing their build, its updates disappear from this feed.</p>
+    <p id="feed-error" class="error hidden"></p>
+    <div id="feed-list"><p class="muted">Loading…</p></div>
   </section>
 
   <!-- My Profile (shown at /profile, signed in) -->

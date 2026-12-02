@@ -1768,6 +1768,104 @@ app.get('/api/following', dbRequired, requireAuth, asyncHandler(async (req, res)
   })));
 }));
 
+// ---- Feed: news feed for followed builds --------------------------------
+// Signed-in only. Recent activity on the builds the viewer follows,
+// newest first, capped at 50 and limited to the last 90 days. Only
+// builds that are still shared appear — unsharing drops a build's
+// activity at once (the follow row itself stays, as with
+// Following). The viewer's own cars never appear: following your
+// own car is rejected anyway, and the query excludes them.
+//
+// The feed is derived from the records that already exist — no
+// separate activity table, so nothing can go stale or half-wire:
+// parts (added, and fitted), plans (added), car photos (added) and
+// comments (posted). Nothing is invented: only real timestamps and
+// real values (part name, price if set, plan title, photo caption,
+// comment text) are used. The one inference is "fitted": a part
+// counts as fitted in the feed when its status is fitted, it has a
+// fitted date, and it was updated after it was added — a part that
+// was created already fitted shows only as "added a part", never
+// as a second fitted event. Only @usernames are returned, never
+// emails or user_ids, and no maintenance, order/tracking refs or
+// per-part costs beyond the part/plan price itself (which the
+// share view already shows).
+app.get('/api/feed', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `WITH followed AS (
+       SELECT c.id AS car_id, c.share_token, u.username AS owner_username
+       FROM follows f
+       JOIN cars c ON c.id = f.car_id
+       LEFT JOIN users u ON u.id = c.user_id
+       WHERE f.follower_user_id = $1 AND c.shared = TRUE
+         AND c.user_id IS NOT NULL AND c.user_id <> $1
+     )
+     SELECT kind, item_key, activity_at, car_id, car_title, owner_username,
+            actor_username, share_path, title, detail, price_pence, status, photo_id
+     FROM (
+       SELECT 'part_added' AS kind, ('part:' || p.id) AS item_key, p.created_at AS activity_at,
+              c.id AS car_id,
+              TRIM(CONCAT_WS(' ', c.year::text, c.make, c.model, c.trim)) AS car_title,
+              fw.owner_username AS owner_username, fw.owner_username AS actor_username,
+              ('/share/' || c.share_token) AS share_path,
+              p.name AS title, NULL::text AS detail, p.price_pence AS price_pence,
+              p.status AS status, NULL::int AS photo_id
+       FROM parts p
+       JOIN cars c ON c.id = p.car_id
+       JOIN followed fw ON fw.car_id = c.id
+       UNION ALL
+       SELECT 'part_fitted' AS kind, ('part-fitted:' || p.id) AS item_key, p.updated_at AS activity_at,
+              c.id AS car_id,
+              TRIM(CONCAT_WS(' ', c.year::text, c.make, c.model, c.trim)) AS car_title,
+              fw.owner_username AS owner_username, fw.owner_username AS actor_username,
+              ('/share/' || c.share_token) AS share_path,
+              p.name AS title, NULL::text AS detail, p.price_pence AS price_pence,
+              p.status AS status, NULL::int AS photo_id
+       FROM parts p
+       JOIN cars c ON c.id = p.car_id
+       JOIN followed fw ON fw.car_id = c.id
+       WHERE p.status = 'fitted' AND p.date_fitted IS NOT NULL AND p.updated_at > p.created_at
+       UNION ALL
+       SELECT 'plan_added' AS kind, ('plan:' || pl.id) AS item_key, pl.created_at AS activity_at,
+              c.id AS car_id,
+              TRIM(CONCAT_WS(' ', c.year::text, c.make, c.model, c.trim)) AS car_title,
+              fw.owner_username AS owner_username, fw.owner_username AS actor_username,
+              ('/share/' || c.share_token) AS share_path,
+              pl.title AS title, NULL::text AS detail, pl.est_cost_pence AS price_pence,
+              pl.status AS status, NULL::int AS photo_id
+       FROM plans pl
+       JOIN cars c ON c.id = pl.car_id
+       JOIN followed fw ON fw.car_id = c.id
+       UNION ALL
+       SELECT 'photo_added' AS kind, ('photo:' || ph.id) AS item_key, ph.created_at AS activity_at,
+              c.id AS car_id,
+              TRIM(CONCAT_WS(' ', c.year::text, c.make, c.model, c.trim)) AS car_title,
+              fw.owner_username AS owner_username, fw.owner_username AS actor_username,
+              ('/share/' || c.share_token) AS share_path,
+              ph.caption AS title, ph.caption AS detail, NULL::int AS price_pence,
+              NULL::text AS status, ph.id AS photo_id
+       FROM car_photos ph
+       JOIN cars c ON c.id = ph.car_id
+       JOIN followed fw ON fw.car_id = c.id
+       UNION ALL
+       SELECT 'comment' AS kind, ('comment:' || cm.id) AS item_key, cm.created_at AS activity_at,
+              c.id AS car_id,
+              TRIM(CONCAT_WS(' ', c.year::text, c.make, c.model, c.trim)) AS car_title,
+              fw.owner_username AS owner_username, cu.username AS actor_username,
+              ('/share/' || c.share_token) AS share_path,
+              NULL::text AS title, cm.body AS detail, NULL::int AS price_pence,
+              NULL::text AS status, NULL::int AS photo_id
+       FROM comments cm
+       JOIN cars c ON c.id = cm.car_id
+       JOIN followed fw ON fw.car_id = c.id
+       LEFT JOIN users cu ON cu.id = cm.user_id
+     ) AS feed
+     WHERE activity_at >= NOW() - INTERVAL '90 days'
+     ORDER BY activity_at DESC, item_key DESC
+     LIMIT 50`,
+    [req.user.id]);
+  res.json(rows);
+}));
+
 // ---- Suggested builds: discover other users' shared builds -------------
 // Signed-in only. Lists shared builds from OTHER users (never the
 // viewer's own cars, never unshared cars), most-followed first, then
