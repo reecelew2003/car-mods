@@ -1046,6 +1046,7 @@ async function loadSelected() {
   renderMaintenance();
   renderPhotos();
   renderGarageComments(car);
+  applyCarCollapses();
   // Service-kit results are per car — clear them when the car changes.
   serviceKitResults = [];
   const kitBox = $('#service-kit-results');
@@ -3106,6 +3107,59 @@ async function renderGarageComments(car) {
   }
 }
 
+// ---- Collapsible car-page sections -------------------------------------
+// Photos, Comments on this build, and each Section pane (Parts, Mod
+// plans, Maintenance, Parts finder, Similar cars) can be minimised
+// to just their header row — tap the header (chevron + title) to
+// collapse, tap again to expand. Collapsing only hides the body;
+// search/filter text, photo uploads and comment forms are left
+// untouched in the DOM, so expanding again loses nothing. The
+// collapsed state is per car, remembered in localStorage, and the
+// default is expanded. The spec plate is left alone: its header
+// holds the Share / Edit / Delete actions, so collapsing it would
+// hide the actions themselves; the Share panel already opens and
+// closes on its own.
+const COLLAPSE_STORAGE_KEY = 'car-mods-collapsed-sections';
+function loadCollapseState() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(COLLAPSE_STORAGE_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) { return {}; }
+}
+function saveCollapseState(state) {
+  try { localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* private mode — collapsing still works for this visit */ }
+}
+function isSectionCollapsed(key) {
+  if (!selectedCarId) return false;
+  const state = loadCollapseState();
+  return !!(state[selectedCarId] && state[selectedCarId][key]);
+}
+function applyCarCollapses() {
+  document.querySelectorAll('[data-collapse-section]').forEach((section) => {
+    const key = section.dataset.collapseSection;
+    const collapsed = isSectionCollapsed(key);
+    section.classList.toggle('collapsed', collapsed);
+    const btn = section.querySelector('[data-collapse-toggle]');
+    if (btn) btn.setAttribute('aria-expanded', String(!collapsed));
+  });
+}
+document.querySelectorAll('[data-collapse-toggle]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const key = btn.dataset.collapseToggle;
+    const section = btn.closest('[data-collapse-section]');
+    if (!section) return;
+    const collapsed = !section.classList.contains('collapsed');
+    section.classList.toggle('collapsed', collapsed);
+    btn.setAttribute('aria-expanded', String(!collapsed));
+    if (selectedCarId) {
+      const state = loadCollapseState();
+      if (!state[selectedCarId]) state[selectedCarId] = {};
+      state[selectedCarId][key] = collapsed;
+      saveCollapseState(state);
+    }
+  });
+});
+
 // ---- Car sections (dropdown) ------------------------------------------------
 // The per-car sections (Parts tracker, Mod plans, Maintenance, Parts
 // finder, Similar cars) are picked from one dropdown, not a tab bar.
@@ -3121,6 +3175,7 @@ function showCarSection(name) {
   document.querySelectorAll('.tabpane').forEach((p) => p.classList.add('hidden'));
   const pane = $('#tab-' + name);
   if (pane) pane.classList.remove('hidden');
+  applyCarCollapses();
 }
 const carSectionSelect = $('#car-section-select');
 if (carSectionSelect) carSectionSelect.addEventListener('change', () => showCarSection(carSectionSelect.value));

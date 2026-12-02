@@ -594,6 +594,7 @@ vehicle, and it never scrapes a reg-check website.
   the same size but different outputs are told apart. The parts finder's
   by-car picker is a dropdown of your garage cars too.
 - **Car sections in one dropdown:** each car has five sections — Parts tracker, Mod plans, Maintenance, Parts finder and Similar cars — picked from a single **Section** dropdown above them, instead of a tab bar. Picking a section shows it and hides the others; Parts is shown by default.
+- **Collapsible car-page sections:** the Photos card, the Comments on this build card, and each of the five Section panes can be minimised to just their header row — tap the header (chevron + title) to collapse it, tap again to expand. Collapsing only hides the section's body, so search/filter text and forms are kept. Whether each section is collapsed is remembered per car in the browser (localStorage), and everything starts expanded. The spec plate is not collapsible — its header holds the Share / Edit / Delete buttons.
 - **Spec plate per car:** live totals — spent so far, parts fitted, planned
   estimate, next mod up.
 - **Similar cars for sale:** a section on each car, picked from the Section dropdown, that links out to

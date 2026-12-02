@@ -368,11 +368,15 @@
     </section>
 
     <!-- Photos -->
-    <section class="card" id="photos-section">
-      <div class="row between">
-        <h3>Photos</h3>
-        <span id="photo-count" class="muted"></span>
+    <section class="card collapsible" id="photos-section" data-collapse-section="photos">
+      <div class="row between collapse-head">
+        <button type="button" class="collapse-toggle" data-collapse-toggle="photos" aria-expanded="true" aria-controls="photos-body">
+          <span class="collapse-chevron" aria-hidden="true">▾</span>
+          <span class="collapse-title">Photos</span>
+          <span id="photo-count" class="muted"></span>
+        </button>
       </div>
+      <div class="collapse-body" id="photos-body">
       <p class="muted">Photos of this build — up to 10 photos, 5 MB each (JPEG, PNG or WebP). They’re stored in the database, so they survive redeploys, and the first photo is the car’s cover image. Photos of a shared build are visible to anyone with the share link.</p>
       <div id="photo-gallery" class="photo-gallery"></div>
       <div class="row photo-upload-row">
@@ -381,17 +385,23 @@
         <button id="photo-upload-btn" class="btn primary" type="button">Add photos</button>
       </div>
       <p id="photo-status" class="muted"></p>
+      </div>
     </section>
 
     <!-- Comments on this build (owner) -->
-    <section class="card" id="garage-comments-section">
-      <div class="row between">
-        <h3 id="garage-comments-heading">Comments on this build</h3>
+    <section class="card collapsible" id="garage-comments-section" data-collapse-section="comments">
+      <div class="row between collapse-head">
+        <button type="button" class="collapse-toggle" data-collapse-toggle="comments" aria-expanded="true" aria-controls="garage-comments-body">
+          <span class="collapse-chevron" aria-hidden="true">▾</span>
+          <span class="collapse-title" id="garage-comments-heading">Comments on this build</span>
+        </button>
         <a id="garage-comments-open-share" class="btn small hidden" href="#" target="_blank" rel="noopener">Open shared build</a>
       </div>
+      <div class="collapse-body" id="garage-comments-body">
       <p id="garage-comments-note" class="muted"></p>
       <div id="garage-comments-list"><p class="muted">Loading…</p></div>
       <div id="garage-comment-form-wrap"></div>
+      </div>
     </section>
 
     <!-- Car sections — one dropdown, not a tab bar -->
@@ -407,14 +417,18 @@
     </div>
 
     <!-- Parts -->
-    <section id="tab-parts" class="card tabpane">
-      <div class="row between">
-        <h3>Parts</h3>
+    <section id="tab-parts" class="card tabpane collapsible" data-collapse-section="parts">
+      <div class="row between collapse-head">
+        <button type="button" class="collapse-toggle" data-collapse-toggle="parts" aria-expanded="true" aria-controls="tab-parts-body">
+          <span class="collapse-chevron" aria-hidden="true">▾</span>
+          <span class="collapse-title">Parts</span>
+        </button>
         <div class="row">
           <button id="show-import-parts" class="btn">Import parts</button>
           <button id="show-add-part" class="btn">+ Add a part</button>
         </div>
       </div>
+      <div class="collapse-body" id="tab-parts-body">
       <p class="muted">Move a part through Watching → Wanted → Ordered → Delivered → Fitted. Dates are stamped automatically when a part reaches Ordered, Delivered or Fitted.</p>
       <form id="add-part-form" class="form-grid hidden">
         <input name="name" placeholder="Part name" required>
@@ -489,14 +503,19 @@
         <select id="part-filter-category"><option value="">All categories</option></select>
       </div>
       <div id="part-list"></div>
+      </div>
     </section>
 
     <!-- Plans -->
-    <section id="tab-plans" class="card tabpane hidden">
-      <div class="row between">
-        <h3>Mod plans</h3>
+    <section id="tab-plans" class="card tabpane hidden collapsible" data-collapse-section="plans">
+      <div class="row between collapse-head">
+        <button type="button" class="collapse-toggle" data-collapse-toggle="plans" aria-expanded="true" aria-controls="tab-plans-body">
+          <span class="collapse-chevron" aria-hidden="true">▾</span>
+          <span class="collapse-title">Mod plans</span>
+        </button>
         <button id="show-add-plan" class="btn">+ Add a plan</button>
       </div>
+      <div class="collapse-body" id="tab-plans-body">
       <p class="muted">Plan your next mods, link parts to them, and track progress and spend on each plan.</p>
       <form id="add-plan-form" class="form-grid hidden">
         <input name="title" placeholder="Plan title" required>
@@ -518,14 +537,19 @@
         <button class="btn primary span2" type="submit">Add plan</button>
       </form>
       <div id="plan-list"></div>
+      </div>
     </section>
 
     <!-- Maintenance -->
-    <section id="tab-maintenance" class="card tabpane hidden">
-      <div class="row between">
-        <h3>Maintenance</h3>
+    <section id="tab-maintenance" class="card tabpane hidden collapsible" data-collapse-section="maintenance">
+      <div class="row between collapse-head">
+        <button type="button" class="collapse-toggle" data-collapse-toggle="maintenance" aria-expanded="true" aria-controls="tab-maintenance-body">
+          <span class="collapse-chevron" aria-hidden="true">▾</span>
+          <span class="collapse-title">Maintenance</span>
+        </button>
         <button id="show-add-maint" class="btn">+ Add a record</button>
       </div>
+      <div class="collapse-body" id="tab-maintenance-body">
       <p class="muted">Oil changes, services, MOTs and other upkeep for this car — private to you, never shown on share links. The latest oil change and the next service due are highlighted below.</p>
       <div id="maint-highlight"></div>
       <form id="add-maint-form" class="form-grid hidden">
@@ -557,11 +581,18 @@
       <p class="muted">Service kits for this exact car — oil, oil filter, air filter, fuel filter and the rest. We try to fetch real eBay UK listings live, cheapest first; if eBay blocks the search, use the links instead — prices are on the seller’s page.</p>
       <div class="row"><button id="find-service-kits" class="btn primary" type="button">Find service kits for this car</button></div>
       <div id="service-kit-results"></div>
+      </div>
     </section>
 
     <!-- Finder -->
-    <section id="tab-finder" class="card tabpane hidden">
-      <h3>Parts finder</h3>
+    <section id="tab-finder" class="card tabpane hidden collapsible" data-collapse-section="finder">
+      <div class="row between collapse-head">
+        <button type="button" class="collapse-toggle" data-collapse-toggle="finder" aria-expanded="true" aria-controls="tab-finder-body">
+          <span class="collapse-chevron" aria-hidden="true">▾</span>
+          <span class="collapse-title">Parts finder</span>
+        </button>
+      </div>
+      <div class="collapse-body" id="tab-finder-body">
       <p class="muted">Search for a part and we’ll build a search on eBay UK and Google Shopping — prices come from the seller’s own page, so nothing here is a quoted price. For wheels, pick a car first: we’ll show wheels Wheelbase has fitment-checked for that exact car, with its PCD (e.g. 4x108) and an “Add to parts” button. If your car has an engine type set, part searches for that car include it, so results are filtered to that exact engine. If the PCD can’t be worked out, we’ll say so instead of guessing.</p>
       <div class="form-grid">
         <input id="finder-part" placeholder="Part name (e.g. coilovers)">
@@ -571,13 +602,21 @@
       <h4>Or browse by car — pick a category</h4>
       <div id="finder-chips" class="chips"></div>
       <div id="finder-results"></div>
+      </div>
     </section>
 
     <!-- Similar cars for sale -->
-    <section id="tab-similar" class="card tabpane hidden">
-      <h3>Similar cars for sale</h3>
+    <section id="tab-similar" class="card tabpane hidden collapsible" data-collapse-section="similar">
+      <div class="row between collapse-head">
+        <button type="button" class="collapse-toggle" data-collapse-toggle="similar" aria-expanded="true" aria-controls="tab-similar-body">
+          <span class="collapse-chevron" aria-hidden="true">▾</span>
+          <span class="collapse-title">Similar cars for sale</span>
+        </button>
+      </div>
+      <div class="collapse-body" id="tab-similar-body">
       <p class="muted">Cars like this one — same make and model, similar year, trim and engine type where known — for sale on eBay, Facebook Marketplace and AutoTrader. These are search links to each site, not listings from this app: prices, mileage, location and condition are on the seller’s own page.</p>
       <div id="similar-results"><p class="muted">Loading…</p></div>
+      </div>
     </section>
   </div>
 
