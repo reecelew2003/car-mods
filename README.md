@@ -472,7 +472,7 @@ Open the **🖼️ Gallery** link in the **Community** dropdown in the top bar, 
 
 ## Feed — news feed for followed builds
 
-Open the **📰 Feed** link in the **Community** dropdown in the top bar, or go to `/feed`. It lists recent activity on the builds you follow, newest first — what changed, on which build, and when.
+Open the **📰 Feed** link in the **Community** dropdown in the top bar, or go to `/feed`. It lists recent activity on the builds you follow, grouped by person and build, newest first — tap a build to see its updates. The newest group starts expanded and the rest start collapsed; which groups are expanded is remembered on your device.
 
 - **What shows up:** a part added ("@username added a part — Milltek cat-back system (£800)"), a part fitted, a mod plan added, a photo added to a build, and a comment posted on a build (with a short excerpt of the comment). Each item links to that shared build (**Open build**).
 - **Only followed, still-shared builds:** if an owner stops sharing their build, its updates disappear from the feed at once. Your own builds never appear in your own feed — you already see them in the garage.

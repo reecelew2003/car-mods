@@ -184,6 +184,14 @@ input:focus, select:focus, textarea:focus {
 .collapsible.collapsed .collapse-body { display:none; }
 .collapsible.collapsed .collapse-chevron { transform:rotate(-90deg); }
 .collapsible.collapsed .collapse-head { margin-bottom:0; }
+/* Feed groups (one card per person + build): the header keeps the
+   owner, car, update count and latest date visible when collapsed;
+   the items inside are one line each. */
+.feed-group-title { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.feed-group-title .meta { font-size:13px; color:var(--muted); }
+.feed-item { padding:10px 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+.feed-item:first-child { border-top:none; }
+.feed-item .meta { font-size:13px; color:var(--muted); margin-top:2px; }
 .section-picker { display:flex; gap:10px; align-items:center; margin-top:16px; }
 .section-picker label { font-weight:700; white-space:nowrap; }
 .section-picker select { flex:1; font-weight:600; cursor:pointer; border-color:var(--accent); }

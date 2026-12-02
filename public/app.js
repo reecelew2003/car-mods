@@ -1324,6 +1324,44 @@ function feedHeadline(item) {
   return `${owner} updated a part${name}`;
 }
 
+// One feed item as a line inside its person/build group — the owner
+// is in the group header, so the line starts with the action, not
+// with "@owner" again. Comments keep their actor, since the
+// commenter may not be the build owner.
+function feedItemLine(item) {
+  const actor = item.actor_username ? '@' + item.actor_username : 'a Car Mods user';
+  const owner = item.owner_username ? '@' + item.owner_username : 'a Car Mods user';
+  const name = item.title ? ' — ' + item.title : '';
+  if (item.kind === 'part_added') return `Added a part${name}${item.price_pence == null ? '' : ' (' + gbp(item.price_pence) + ')'}`;
+  if (item.kind === 'part_fitted') return `Fitted a part${name}${item.price_pence == null ? '' : ' (' + gbp(item.price_pence) + ')'}`;
+  if (item.kind === 'plan_added') return `Added a mod plan${name}${item.price_pence == null ? '' : ' (est. ' + gbp(item.price_pence) + ')'}`;
+  if (item.kind === 'photo_added') return `Added a photo${item.title ? ' — “' + item.title + '”' : ''}`;
+  if (item.kind === 'comment') {
+    const excerpt = (item.detail || '').trim();
+    const short = excerpt.length > 160 ? excerpt.slice(0, 160) + '…' : excerpt;
+    return actor === owner ? `Commented: “${short}”` : `${actor} commented: “${short}”`;
+  }
+  return `Updated a part${name}`;
+}
+
+// Which feed groups are expanded, remembered in localStorage as an
+// array of car ids. No saved state yet → expand only the newest
+// group, so the feed opens as a short list of people/builds with
+// the latest activity visible.
+const FEED_EXPANDED_KEY = 'car-mods-feed-expanded';
+function loadFeedExpanded() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(FEED_EXPANDED_KEY) || 'null');
+    return Array.isArray(parsed) ? parsed.map(String) : null;
+  } catch (e) { return null; }
+}
+function saveFeedExpanded(ids) {
+  try { localStorage.setItem(FEED_EXPANDED_KEY, JSON.stringify(ids)); } catch (e) { /* private mode — expanding still works for this visit */ }
+}
+function feedWhen(at) {
+  return at ? new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+}
+
 async function loadFeed() {
   const box = $('#feed-list');
   const err = $('#feed-error');
@@ -1341,16 +1379,48 @@ async function loadFeed() {
       if (btn) btn.onclick = (e) => { e.stopPropagation(); toggleCommunityMenu(); showCommunityTab('suggested'); };
       return;
     }
-    box.innerHTML = list.map((item) => {
-      const when = item.activity_at
-        ? new Date(item.activity_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-        : '';
-      return `<div class="part">
-        <div class="row between"><h4>${item.photo_id ? `<img class="car-thumb" src="/api/photos/${item.photo_id}" alt=""> ` : ''}${esc(feedHeadline(item))}</h4></div>
-        <div class="meta">${esc(item.car_title || 'A build')}${when ? ' · ' + esc(when) : ''}</div>
-        <div class="row"><a class="btn small primary" href="${esc(item.share_path)}" target="_blank" rel="noopener">Open build</a></div>
+    // Group the items by person + build (owner + car), keeping the
+    // server's newest-first order both between groups (by each
+    // group's latest item) and within each group.
+    const groups = [];
+    const byCar = new Map();
+    list.forEach((item) => {
+      const key = String(item.car_id || item.share_path || item.car_title);
+      if (!byCar.has(key)) {
+        const group = { key, carId: item.car_id, owner: item.owner_username ? '@' + item.owner_username : 'a Car Mods user', carTitle: item.car_title || 'A build', sharePath: item.share_path, items: [] };
+        byCar.set(key, group);
+        groups.push(group);
+      }
+      byCar.get(key).items.push(item);
+    });
+    const saved = loadFeedExpanded();
+    const expanded = new Set(saved === null ? (groups[0] ? [groups[0].key] : []) : saved);
+    box.innerHTML = groups.map((group) => {
+      const isOpen = expanded.has(group.key);
+      const latest = group.items[0];
+      const count = group.items.length;
+      return `<div class="part collapsible${isOpen ? '' : ' collapsed'}" data-feed-group="${esc(group.key)}">
+        <div class="row between collapse-head">
+          <button class="collapse-toggle" type="button" data-feed-toggle="${esc(group.key)}" aria-expanded="${isOpen ? 'true' : 'false'}"><span class="collapse-chevron">▾</span><span class="feed-group-title"><span class="collapse-title">${esc(group.owner)} — ${esc(group.carTitle)}</span><span class="meta">${count} update${count === 1 ? '' : 's'} · latest ${esc(feedWhen(latest.activity_at))}</span></span></button>
+          <a class="btn small primary" href="${esc(group.sharePath)}" target="_blank" rel="noopener">Open build</a>
+        </div>
+        <div class="collapse-body">${group.items.map((item) => `<div class="feed-item">${item.photo_id ? `<img class="car-thumb" src="/api/photos/${item.photo_id}" alt=""> ` : ''}<strong>${esc(feedItemLine(item))}</strong><div class="meta">${esc(feedWhen(item.activity_at))}</div></div>`).join('')}</div>
       </div>`;
     }).join('');
+    box.querySelectorAll('[data-feed-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('[data-feed-group]');
+        if (!card) return;
+        const isOpen = !card.classList.contains('collapsed');
+        card.classList.toggle('collapsed', isOpen);
+        btn.setAttribute('aria-expanded', String(!isOpen));
+        const next = new Set(expanded);
+        if (isOpen) next.delete(card.dataset.feedGroup); else next.add(card.dataset.feedGroup);
+        expanded.clear();
+        next.forEach((k) => expanded.add(k));
+        saveFeedExpanded([...expanded]);
+      });
+    });
   } catch (e) {
     box.innerHTML = `<p class="muted">Your feed could not be loaded just now (${esc(e.message)}).</p>`;
   }
