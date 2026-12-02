@@ -278,11 +278,13 @@ Car Mods app, rebuilt as standalone deployable code.
 - **Registration lookup — find a car by its plate.** In Add Car,
   type a UK registration and tap **Look up**. The app asks the DVLA
   Vehicle Enquiry Service (the official source) and fills in the
-  make, year and colour, plus the registration itself — then you
-  pick the model and trim from the dropdowns and check everything
-  before saving. **DVLA does not return the model or trim** (and it
-  never returns owner details), so those are never filled in for you
-  and nothing is invented: fuel type, engine size, tax status and
+  make, year and colour, plus the registration itself — and, when the
+  free DVSA MOT History credentials are set (see "Registration
+  lookup" below), it also fills in the **model** from MOT history.
+  You then pick the trim from the dropdown and check everything
+  before saving. **No source returns the trim** (and DVLA never
+  returns owner details), so that is never filled in for you and
+  nothing is invented: fuel type, engine size, tax status and
   MOT status from DVLA are shown alongside the result and added to
   the car's notes if the notes box is empty. Without a DVLA key the
   lookup button says a key is needed instead of guessing. See
@@ -536,7 +538,8 @@ No IP address is stored with feedback.
 
 Add Car has a **Look up by registration** box at the top. Type a UK
 registration (e.g. AB12CDE) and tap **Look up** — the server calls the
-DVLA Vehicle Enquiry Service and fills in what DVLA returns.
+DVLA Vehicle Enquiry Service and fills in what DVLA returns, then
+calls the DVSA MOT History API for the model.
 
 **What DVLA returns:** make, year of manufacture, colour, fuel type,
 engine size (cc), tax status / tax due date, MOT status / expiry, year
@@ -547,11 +550,30 @@ the fuel / engine / tax / MOT details, and adds them to the car's notes
 if the notes box is empty.
 
 **What DVLA does NOT return:** the model, the trim/spec, or any owner
-details. So the model and trim are always left for you to pick from
-the dropdowns (falling back to "Other…" + typed value if the model
-isn't listed) and check before you save the car. Nothing is invented.
+details.
 
-**Getting a key (free):**
+**The model — from the DVSA MOT History API (free):** DVLA has no
+model field, so the lookup asks the DVSA MOT History API as a second
+step: `GET https://history.mot.api.gov.uk/v1/trade/vehicles/registration/<VRN>`,
+which returns make and model (e.g. "Fiesta") plus the MOT test
+history. When it finds a model, the app fills in the model dropdown
+for you — matching it case-insensitively against the models listed
+for that make, or, if the model isn't in the list, putting it in the
+"Other…" box so you can see and correct it. If the MOT credentials
+aren't set, or DVSA has no MOT record for that registration (a car
+with no MOT yet may have none), or the MOT call fails, the lookup
+still returns the DVLA result and says so — it never breaks the form
+or invents a model.
+
+**What NO free source returns:** the trim/spec. Neither DVLA nor the
+MOT History API has a trim field, so the trim is always left for you
+to pick from the dropdown (falling back to "Other…" + typed value if
+the trim isn't listed) and check before you save the car. Paid
+aggregators do return a variant/derivative — e.g. DealerPricing's
+vehicle decode, pay-as-you-go from £0.16 per lookup with no monthly
+fee — but that is not wired in. Nothing is invented.
+
+**Getting a DVLA key (free):**
 1. Go to DVLA's developer portal:
    https://developer-portal.driver-vehicle-licensing.api.gov.uk/
    and apply for a Vehicle Enquiry Service API key (one key per
@@ -567,9 +589,37 @@ isn't listed) and check before you save the car. Nothing is invented.
    only; results are cached for 10 minutes per registration). The key
    is never sent to the browser.
 
-**Without a key:** the lookup returns a clear message saying a DVLA
+**Getting MOT History credentials (free):**
+1. Register for the MOT History API at:
+   https://documentation.history.mot.api.gov.uk/mot-history-api/register
+   You can register as an individual or on behalf of an organisation
+   — you'll need your name, contact email and postal address. DVSA
+   says it can take up to 5 working days to review the request and
+   send the credentials (longer in busy periods).
+2. DVSA emails you four values: an **API key**, a **client ID**, a
+   **client secret** and a **tenant ID** (inside the access token URL).
+   In Railway, in the car-mods service → Variables, add all four:
+   - Name: `MOT_API_KEY` — Value: the API key
+   - Name: `MOT_CLIENT_ID` — Value: the client ID
+   - Name: `MOT_CLIENT_SECRET` — Value: the client secret
+   - Name: `MOT_TENANT_ID` — Value: the tenant ID from the token URL
+   Then **Deploy** / redeploy the service.
+3. The server exchanges the client credentials for a short-lived
+   access token (OAuth 2.0 client credentials flow, Microsoft Entra
+   ID, scope `https://tapi.dvsa.gov.uk/.default`, token valid about
+   60 minutes, cached in memory) and sends it as
+   `Authorization: Bearer <token>` with `X-API-Key: <api key>` on
+   each MOT request. The credentials are never sent to the browser.
+   Quota is 500,000 requests a day. Two housekeeping notes from
+   DVSA: a key that isn't used for 90 days is revoked, and client
+   secrets expire after 2 years (DVSA emails a warning 30 and 14
+   days before).
+
+**Without a DVLA key:** the lookup returns a clear message saying a DVLA
 API key is needed and where to get one — the app never guesses a
-vehicle, and it never scrapes a reg-check website.
+vehicle, and it never scrapes a reg-check website. **Without MOT
+credentials:** the lookup still works from DVLA alone and just leaves
+the model for you to pick, saying the MOT credentials aren't set.
 
 ## Features
 
@@ -712,7 +762,9 @@ vehicle, and it never scrapes a reg-check website.
   (signed in only — Wheelbase wheels fitment-checked for one of
   your cars, with its PCD from Wheelbase's fitment data, see above),
   `GET /api/lookup/reg?reg=<reg>` (signed in only — DVLA
-  registration lookup, needs `DVLA_API_KEY`; see "Registration
+  registration lookup, needs `DVLA_API_KEY`, plus the model from the
+  DVSA MOT History API when `MOT_API_KEY`, `MOT_CLIENT_ID`,
+  `MOT_CLIENT_SECRET` and `MOT_TENANT_ID` are set; see "Registration
   lookup" above),
   `GET /api/similar-cars?carId=<id>` (signed in only — builds eBay /
   Facebook Marketplace / AutoTrader searches for cars similar to
@@ -791,6 +843,12 @@ You need a Railway account and a GitHub account.
      registration" when adding a car; without it the lookup explains
      a key is needed instead of guessing. See "Registration lookup"
      above for how to get a free key.
+   - (Optional) Name: `MOT_API_KEY`, `MOT_CLIENT_ID`,
+     `MOT_CLIENT_SECRET`, `MOT_TENANT_ID` — Value: the four values
+     DVSA emails you when you register for the MOT History API.
+     Only needed for the model in "Look up by registration"; without
+     them the lookup still works from DVLA alone and leaves the model
+     for you to pick. See "Registration lookup" above.
    
    `PORT` is set automatically by Railway; do not set it yourself.
 5. **Open the app.** Railway gives the service a domain under
@@ -822,11 +880,15 @@ You need a Railway account and a GitHub account.
 - **Shared links are unguessable, not password-protected.** Anyone who
   has a share link can view that car. If a link leaks, turn sharing off
   or regenerate it.
-- **Registration lookup needs a DVLA key, and DVLA doesn't give
-  model or trim.** Without `DVLA_API_KEY` the lookup says a key is
-  needed. Even with a key, DVLA returns make, year, colour, fuel,
-  engine size, tax and MOT details — not the model or trim — so
-  those always need picking by hand. See "Registration lookup".
+- **Registration lookup needs a DVLA key, and no free source gives
+  trim.** Without `DVLA_API_KEY` the lookup says a key is
+  needed. DVLA returns make, year, colour, fuel, engine size, tax
+  and MOT details — not the model or trim. The model comes from the
+  DVSA MOT History API when its four credentials are set
+  (`MOT_API_KEY`, `MOT_CLIENT_ID`, `MOT_CLIENT_SECRET`,
+  `MOT_TENANT_ID`); without them the model is left for you to pick.
+  The trim is never returned by either source, so it always needs
+  picking by hand. See "Registration lookup".
 - **Similar cars are link-outs, not live listings.** eBay, Facebook
   Marketplace and AutoTrader have no open public listings API, so the
   Similar cars section shows search links built from the car's specs

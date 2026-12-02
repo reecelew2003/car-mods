@@ -1279,8 +1279,8 @@ app.get('/api/similar-cars', dbRequired, requireAuth, asyncHandler(async (req, r
   });
 }));
 
-// ---- Registration lookup (DVLA Vehicle Enquiry Service) -----------------
-// Official UK source: POST https://driver-vehicle-licensing.api.gov.uk/
+// ---- Registration lookup (DVLA Vehicle Enquiry Service + DVSA MOT history) -
+// Official UK sources. DVLA VES: POST https://driver-vehicle-licensing.api.gov.uk/
 // vehicle-enquiry/v1/vehicles with header x-api-key, body
 // {"registrationNumber": "<VRN>"}. A free key is issued from DVLA's
 // developer portal (developer-portal.driver-vehicle-licensing.api.gov.uk)
@@ -1289,15 +1289,58 @@ app.get('/api/similar-cars', dbRequired, requireAuth, asyncHandler(async (req, r
 // What DVLA actually returns — and what it does NOT:
 //   Returns: make, yearOfManufacture, colour, fuelType, engineCapacity,
 //   taxStatus, motStatus, yearOfFirstRegistration, co2Emissions, ...
-//   Does NOT return: model, trim/spec, or owner details. So this
-//   endpoint fills in make, year and colour, and returns fuel/engine/
-//   tax/MOT details for the user to see — the model and trim are left
-//   for the user to pick from the dropdowns and confirm before saving.
-//   Nothing is ever invented here: with no key, or a lookup that finds
-//   nothing, the endpoint says so instead of guessing a vehicle.
+//   Does NOT return: model, trim/spec, or owner details.
+//
+// The model comes from a second, also free, official source — the DVSA
+// MOT History API (documentation.history.mot.api.gov.uk). Its single-
+// vehicle endpoint GET https://history.mot.api.gov.uk/v1/trade/vehicles/
+// registration/{reg} returns make and model (e.g. "Fiesta") plus MOT
+// test history. It needs its own credentials, emailed by DVSA after
+// registering (free, review can take up to 5 working days): an API key,
+// a client ID, a client secret and a tenant ID. The client credentials
+// are exchanged for a short-lived access token via OAuth 2.0 client
+// credentials flow at Microsoft Entra ID
+// (https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token,
+// scope https://tapi.dvsa.gov.uk/.default, token valid ~60 minutes —
+// cached in memory and refreshed when it is about to expire), and
+// every MOT request carries both "Authorization: Bearer <token>" and
+// "X-API-Key: <api key>". Env vars: MOT_API_KEY, MOT_CLIENT_ID,
+// MOT_CLIENT_SECRET, MOT_TENANT_ID. Quota is 500,000 requests a day;
+// a key unused for 90 days is revoked, and client secrets expire
+// after 2 years. The MOT record only exists for vehicles that have
+// had an MOT (or a DVLA-sourced record) — a brand-new car with no MOT
+// yet may return 404, which is treated as "no model found", not an
+// error.
+//
+// Trim: no free source returns it. DVLA VES has no trim field and
+// neither does the MOT History API (its vehicle record is make/model
+// only). Paid aggregators do return a variant/derivative (e.g.
+// DealerPricing's vehicle decode, pay-as-you-go from £0.16 per
+// lookup), but that is not wired in — the trim always stays a manual
+// dropdown pick, and nothing is ever guessed.
+//
+// How the two sources combine in GET /api/lookup/reg: DVLA is called
+// first and is required — without a DVLA key, or a DVLA lookup that
+// finds nothing, the endpoint says so. The MOT lookup is best-effort
+// and runs second: if its credentials are not set, it returns no
+// model, or it fails, the DVLA result is still returned exactly as
+// before, with mot_model_status explaining why no model was filled in.
+// The combined result is cached for 10 minutes per registration, so
+// adding MOT credentials can take up to 10 minutes to show for a
+// registration looked up just before they were set.
 const DVLA_API_KEY = (process.env.DVLA_API_KEY || '').trim();
-const DVLA_URL = 'https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/vehicles';
+const DVLA_URL = process.env.DVLA_API_URL || 'https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/vehicles';
+const MOT_API_KEY = (process.env.MOT_API_KEY || '').trim();
+const MOT_CLIENT_ID = (process.env.MOT_CLIENT_ID || '').trim();
+const MOT_CLIENT_SECRET = (process.env.MOT_CLIENT_SECRET || '').trim();
+const MOT_TENANT_ID = (process.env.MOT_TENANT_ID || '').trim();
+// Test overrides (local development only, never set in production):
+// MOT_TOKEN_URL / MOT_API_BASE_URL point the MOT flow at a local mock
+// server so the flow can be tested without real DVSA credentials.
+const MOT_TOKEN_URL = process.env.MOT_TOKEN_URL || null;
+const MOT_API_BASE_URL = process.env.MOT_API_BASE_URL || 'https://history.mot.api.gov.uk';
 const regLookupCache = new Map(); // normalised reg -> { at, result }
+let motTokenCache = null; // { token, expiresAt } — in-memory only, never logged
 
 function titleCaseWord(s) {
   return String(s || '').toLowerCase().replace(/(^|[\s-])([a-z])/g, (m, sep, ch) => sep + ch.toUpperCase());
@@ -1316,6 +1359,105 @@ function normaliseMake(make) {
     'VOLVO': 'Volvo',
   };
   return known[upper] || titleCaseWord(upper);
+}
+
+// MOT History model: "FIESTA" / "3 SERIES" / "A-CLASS" -> "Fiesta" /
+// "3 Series" / "A-Class". The frontend also matches models
+// case-insensitively, so a capitalisation mismatch can never strand
+// a model on "Other" by itself.
+function normaliseModel(model) {
+  return String(model || '').trim().replace(/\s+/g, ' ')
+    .split(/([\s-])/).map((part) => {
+      if (/^[\s-]$/.test(part) || !part) return part;
+      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+    }).join('');
+}
+
+// Exchanges the DVSA client credentials for an access token (OAuth 2.0
+// client credentials flow). Tokens are cached in memory until a minute
+// before they expire, so a lookup does not mint a fresh token every
+// time. Returns the token string, or null when credentials are missing
+// or the token endpoint refuses them (the caller treats that as
+// "MOT unavailable" — it never fails the DVLA lookup).
+async function getMotAccessToken() {
+  if (!MOT_API_KEY || !MOT_CLIENT_ID || !MOT_CLIENT_SECRET || !MOT_TENANT_ID) return null;
+  if (motTokenCache && motTokenCache.expiresAt > Date.now() + 60 * 1000) return motTokenCache.token;
+  const tokenUrl = MOT_TOKEN_URL || `https://login.microsoftonline.com/${encodeURIComponent(MOT_TENANT_ID)}/oauth2/v2.0/token`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(tokenUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'client_credentials',
+        client_id: MOT_CLIENT_ID,
+        client_secret: MOT_CLIENT_SECRET,
+        scope: 'https://tapi.dvsa.gov.uk/.default',
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      console.error('MOT token request failed: HTTP ' + res.status);
+      return null;
+    }
+    const data = await res.json();
+    if (!data.access_token) return null;
+    // DVSA says tokens last ~60 minutes; honour expires_in when given,
+    // with a 60-second safety margin, and never cache one for less
+    // than a minute.
+    const ttlMs = Math.max(60 * 1000, ((Number(data.expires_in) || 3600) - 60) * 1000);
+    motTokenCache = { token: data.access_token, expiresAt: Date.now() + ttlMs };
+    return data.access_token;
+  } catch (e) {
+    console.error('MOT token request failed:', e.message);
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+// Best-effort model lookup via the DVSA MOT History API. Returns
+// { model, status } where status is one of:
+//   'ok' — a model was returned (model is the normalised model name)
+//   'not_configured' — MOT credentials are not set at all
+//   'not_found' — DVSA has no MOT record for this registration (e.g.
+//     a brand-new car with no MOT yet)
+//   'unavailable' — credentials were rejected, DVSA could not be
+//     reached, or it returned an unexpected response
+// Nothing here ever throws, and no credential value is ever logged.
+async function getMotModel(reg) {
+  if (!MOT_API_KEY || !MOT_CLIENT_ID || !MOT_CLIENT_SECRET || !MOT_TENANT_ID) {
+    return { model: null, status: 'not_configured' };
+  }
+  const token = await getMotAccessToken();
+  if (!token) return { model: null, status: 'unavailable' };
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(`${MOT_API_BASE_URL}/v1/trade/vehicles/registration/${encodeURIComponent(reg)}`, {
+      headers: {
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + token,
+        'X-API-Key': MOT_API_KEY,
+        'User-Agent': 'Car Mods reg lookup',
+      },
+      signal: controller.signal,
+    });
+    if (res.status === 404) return { model: null, status: 'not_found' };
+    if (!res.ok) {
+      console.error('MOT history lookup failed: HTTP ' + res.status);
+      return { model: null, status: 'unavailable' };
+    }
+    const data = await res.json();
+    const model = data && typeof data.model === 'string' ? normaliseModel(data.model) : null;
+    return model ? { model, status: 'ok' } : { model: null, status: 'not_found' };
+  } catch (e) {
+    console.error('MOT history lookup failed:', e.message);
+    return { model: null, status: 'unavailable' };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 app.get('/api/lookup/reg', dbRequired, requireAuth, asyncHandler(async (req, res) => {
@@ -1379,13 +1521,30 @@ app.get('/api/lookup/reg', dbRequired, requireAuth, asyncHandler(async (req, res
   const engineType = (dvla.engineCapacity != null && dvla.fuelType)
     ? (Number(dvla.engineCapacity) / 1000).toFixed(1) + ' ' + titleCaseWord(dvla.fuelType)
     : null;
+  // Model, best-effort, from the DVSA MOT History API — DVLA does not
+  // return one. A failure here never fails the DVLA result: the model
+  // is simply left null and mot_model_status says why.
+  const mot = await getMotModel(reg);
+  const modelNote = mot.status === 'ok'
+    ? `Model found via MOT history: ${mot.model} — trim still needs picking, as no source returns trim.`
+    : mot.status === 'not_configured'
+      ? 'DVLA does not return the model — add the free MOT history credentials (see README “Registration lookup”) to fill the model in automatically, and pick the trim from the dropdown.'
+      : mot.status === 'not_found'
+        ? 'No MOT record was found for this registration, so no model could be filled in — pick it from the dropdown. (A car with no MOT yet may have no MOT record.)'
+        : 'The model could not be read from MOT history just now — pick it from the dropdown.';
   const result = {
     registration: reg,
     make: normaliseMake(dvla.make),
     engine_type: engineType,
-    // DVLA does not return a model — the user picks it from the dropdown.
-    model: null,
-    // DVLA does not return trim/spec either — the user fills that in.
+    // Model from the DVSA MOT History API when its credentials are set
+    // and it has a record for this registration; otherwise null and
+    // the user picks it from the dropdown.
+    model: mot.model,
+    model_source: mot.status === 'ok' ? 'mot' : null,
+    // Named mot_model_status (not mot_status) because mot_status
+    // already means DVLA's MOT status further down this object.
+    mot_model_status: mot.status,
+    // No source returns trim/spec — the user always fills that in.
     trim: null,
     year: dvla.yearOfManufacture || dvla.yearOfFirstRegistration || null,
     colour: dvla.colour ? titleCaseWord(dvla.colour) : null,
@@ -1397,7 +1556,7 @@ app.get('/api/lookup/reg', dbRequired, requireAuth, asyncHandler(async (req, res
     mot_expiry_date: dvla.motExpiryDate || dvla.motExpiry || null,
     year_of_first_registration: dvla.yearOfFirstRegistration || null,
     co2_emissions: dvla.co2Emissions != null ? Number(dvla.co2Emissions) : null,
-    note: 'DVLA does not return the model or trim — pick those from the dropdowns below and check them before saving.',
+    note: modelNote,
   };
   regLookupCache.set(reg, { at: Date.now(), result });
   if (regLookupCache.size > 50) regLookupCache.delete(regLookupCache.keys().next().value);

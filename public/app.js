@@ -539,7 +539,10 @@ function setupCarForm(form) {
   const syncModels = (make, keepModel) => {
     const models = CAR_MAKES[make] || [];
     fillSelect(modelSel, models, 'Model…');
-    if (keepModel && models.includes(keepModel)) modelSel.value = keepModel;
+    // Match case-insensitively: the MOT History API returns models in
+    // capitals ("FIESTA"), while the dropdown lists "Fiesta".
+    const exact = keepModel ? models.find((m) => m.toLowerCase() === String(keepModel).toLowerCase()) : null;
+    if (exact) { modelSel.value = exact; modelOther.classList.add('hidden'); }
     else if (keepModel) { modelSel.value = 'Other'; modelOther.classList.remove('hidden'); modelOther.value = keepModel; }
     else modelOther.classList.add('hidden');
   };
@@ -3529,12 +3532,14 @@ setupCarForm($('#add-car-form'));
 setupCarForm($('#edit-car-form'));
 
 // ---- Registration lookup (Add Car) --------------------------------------
-// Types a UK reg, calls GET /api/lookup/reg, and fills in what DVLA
-// returns: make, year, colour and registration. DVLA does NOT return
-// the model or trim, so those are left for the user to pick from the
-// dropdowns and check before saving — the lookup never invents them.
-// Fuel / engine / tax / MOT details from DVLA are shown in the status
-// line and, if the notes box is empty, added there too.
+// Types a UK reg, calls GET /api/lookup/reg, and fills in what the
+// official sources return: make, year, colour and registration from
+// DVLA, and the model from the DVSA MOT History API when its
+// credentials are set (see README "Registration lookup"). Neither
+// source returns trim, so that is always picked by hand from the
+// dropdown — the lookup never invents it. Fuel / engine / tax / MOT
+// details from DVLA are shown in the status line and, if the notes
+// box is empty, added there too.
 async function lookupReg() {
   const input = $('#reg-lookup-input');
   const btn = $('#reg-lookup-btn');
@@ -3547,7 +3552,7 @@ async function lookupReg() {
   try {
     const data = await api('/api/lookup/reg?reg=' + encodeURIComponent(reg));
     const form = $('#add-car-form');
-    if (data.make) form._setVehicle({ make: data.make, model: '', year: data.year || '' });
+    if (data.make) form._setVehicle({ make: data.make, model: data.model || '', year: data.year || '' });
     else if (data.year) form.elements.year.value = String(data.year);
     // DVLA gives capacity + fuel, e.g. "1.6 Petrol" — fill the engine
     // dropdown with it (the user can change it before saving).
@@ -3559,9 +3564,9 @@ async function lookupReg() {
     if (data.engine_capacity_cc) bits.push(data.engine_capacity_cc + 'cc');
     if (data.tax_status) bits.push('Tax: ' + data.tax_status);
     if (data.mot_status) bits.push('MOT: ' + data.mot_status + (data.mot_expiry_date ? ' until ' + data.mot_expiry_date : ''));
-    const found = [data.make, data.year, data.colour].filter(Boolean).join(' · ');
+    const found = [data.make, data.model, data.year, data.colour].filter(Boolean).join(' · ');
     status.textContent = 'Found: ' + (found || 'vehicle') + (bits.length ? ' — DVLA: ' + bits.join(', ') + '.' : '.') +
-      ' DVLA doesn\u2019t give the model or trim — pick those below and check everything before saving.';
+      ' ' + (data.note || 'Trim still needs picking — no source returns trim, pick it below and check everything before saving.');
     if (!form.elements.notes.value.trim() && bits.length) {
       form.elements.notes.value = 'DVLA: ' + bits.join(', ') + '.';
     }
