@@ -93,6 +93,9 @@ a:hover { color:#fde68a; }
 .btn.primary:hover, .btn.active:hover { box-shadow:0 8px 22px rgba(236,72,153,.4); }
 .btn.danger { color:#fca5a5; border-color:#7f1d1d; background:#2a1620; }
 .btn.danger:hover { border-color:var(--danger); box-shadow:0 4px 14px rgba(239,68,68,.3); }
+/* Danger zone (e.g. delete a group): clearly separated, red border */
+.danger-zone { border:1px solid #7f1d1d; border-radius:12px; padding:12px 14px; margin-top:24px; background:#2a1620; }
+.danger-zone h3 { color:#fca5a5; }
 .btn.small { padding:4px 10px; font-size:13px; }
 /* Status stepper: the active step gets its own colour */
 .stepper .btn.active[data-status="watching"] { background:linear-gradient(135deg,#64748b,#94a3b8); box-shadow:0 4px 14px rgba(148,163,184,.35); }

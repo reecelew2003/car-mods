@@ -1265,12 +1265,16 @@ async function loadSuggested() {
 // its members. Only cars the owner currently shares appear; a
 // member's private/unshared cars never do, and unsharing a car
 // removes it from the group at once. Leaving a group never deletes
-// it, even if you created it. No groups are seeded: with none yet,
+// it, even if you created it — only the admin (creator) can delete
+// a group, from the danger zone at the bottom of the group page,
+// which needs a second tap to confirm. No groups are seeded: with none yet,
 // the page invites you to create the first one.
 let currentGroupId = null;
 let currentGroup = null; // group detail just loaded (for admin checks on meets)
 let groupMeets = []; // meets for the open group, as returned by the API
 let editingMeetId = null; // id of the meet being edited, or null when posting a new one
+let groupDeleteArmed = false; // delete button needs a second tap to confirm
+let groupDeleteArmTimer = null;
 
 function showGroupsView(user, groupId) {
   currentUser = user;
@@ -1382,6 +1386,11 @@ async function loadGroupDetail(groupId) {
     if (cancelEditBtn) cancelEditBtn.classList.add('hidden');
     const meetStatus = $('#meet-status');
     if (meetStatus) meetStatus.textContent = '';
+    // Delete group: danger zone at the bottom of the group page,
+    // admin (creator) only. The button needs a second tap to confirm.
+    const dangerZone = $('#group-danger-zone');
+    if (dangerZone) dangerZone.classList.toggle('hidden', !g.is_group_admin);
+    resetGroupDeleteArm();
     loadMeets(groupId);
     const buildsBox = $('#group-builds');
     if (!g.shared_builds.length) {
@@ -1507,6 +1516,42 @@ async function loadMeets(groupId) {
     box.innerHTML = `<p class="muted">Meets could not be loaded just now (${esc(e.message)}).</p>`;
   }
 }
+
+function resetGroupDeleteArm() {
+  groupDeleteArmed = false;
+  if (groupDeleteArmTimer) { clearTimeout(groupDeleteArmTimer); groupDeleteArmTimer = null; }
+  const btn = $('#group-delete-btn');
+  if (btn) btn.textContent = 'Delete group';
+  const status = $('#group-delete-status');
+  if (status) status.textContent = '';
+}
+
+// Delete group (admin only): first tap arms the button, second tap
+// within 10 seconds confirms. On success, back to the groups list
+// with a confirmation that the group was deleted.
+$('#group-delete-btn').onclick = async () => {
+  if (!currentGroupId || !currentGroup) return;
+  const btn = $('#group-delete-btn');
+  const status = $('#group-delete-status');
+  if (!groupDeleteArmed) {
+    groupDeleteArmed = true;
+    if (btn) btn.textContent = 'Tap again to delete this group';
+    if (status) status.textContent = 'Delete this group? This will remove all members and meet announcements. This can’t be undone.';
+    groupDeleteArmTimer = setTimeout(resetGroupDeleteArm, 10000);
+    return;
+  }
+  resetGroupDeleteArm();
+  const groupName = currentGroup.name;
+  try {
+    await api('/api/groups/' + currentGroupId, 'DELETE');
+    history.pushState(null, '', '/groups');
+    showGroupsList();
+    const listStatus = $('#create-group-status');
+    if (listStatus) listStatus.textContent = `Group “${groupName}” deleted.`;
+  } catch (e) {
+    if (status) status.textContent = e.message;
+  }
+};
 
 function resetMeetForm() {
   editingMeetId = null;

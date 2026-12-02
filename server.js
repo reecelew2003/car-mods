@@ -1666,7 +1666,11 @@ app.get('/api/suggested-builds', dbRequired, requireAuth, asyncHandler(async (re
 // Only the creator can post, edit or delete meet announcements
 // (group_meets) for that group; every signed-in user who opens the
 // group can see them, members and non-members alike. Past meets
-// stay listed, after the upcoming ones, marked as past.
+// stay listed, after the upcoming ones, marked as past. Only the
+// creator can delete the group itself (DELETE /api/groups/:id,
+// below): that removes the group, its memberships and its meets,
+// and nothing else — no member's cars, parts, plans, photos,
+// follows or accounts are touched.
 const groupCreateRate = new Map(); // userId -> [timestamps]
 function groupCreateAllowed(userId) {
   const now = Date.now();
@@ -1870,6 +1874,34 @@ app.post('/api/groups/:id/leave', dbRequired, requireAuth, asyncHandler(async (r
   const { rows: countRows } = await pool.query(
     'SELECT COUNT(*)::int AS n FROM group_members WHERE group_id = $1', [groupId]);
   res.json({ group_id: groupId, is_member: false, member_count: countRows[0].n });
+}));
+
+app.delete('/api/groups/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  if (!groupId) return res.status(404).json({ error: 'Group not found.' });
+  const group = await groupById(groupId);
+  if (!group) return res.status(404).json({ error: 'Group not found.' });
+  if (!isGroupAdmin(group, req.user.id)) return res.status(403).json({ error: 'Only the group admin (the person who created the group) can delete the group.' });
+  // Delete in one transaction: the group, its memberships and its
+  // meet announcements. group_members and group_meets also have
+  // ON DELETE CASCADE on group_id, so this is belt and braces —
+  // nothing else (cars, parts, plans, photos, follows, users) is
+  // touched, and no orphaned group rows can be left behind.
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM group_meets WHERE group_id = $1', [groupId]);
+    await client.query('DELETE FROM group_members WHERE group_id = $1', [groupId]);
+    const { rowCount } = await client.query('DELETE FROM groups WHERE id = $1', [groupId]);
+    await client.query('COMMIT');
+    if (!rowCount) return res.status(404).json({ error: 'Group not found.' });
+    res.json({ deleted: true, id: groupId });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }));
 
 app.get('/api/groups/:id/meets', dbRequired, requireAuth, asyncHandler(async (req, res) => {

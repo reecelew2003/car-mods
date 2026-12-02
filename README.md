@@ -89,6 +89,11 @@ Car Mods app, rebuilt as standalone deployable code.
   characters — the creator joins automatically; creation is limited
   to 10 groups per user per hour). Join or leave any group with one
   tap; leaving never deletes the group, even if you created it.
+  Only the group's admin (the person who created it) can delete
+  the group, from the danger zone at the bottom of the group page —
+  it needs a second tap to confirm, and it removes the group, its
+  memberships and its meet announcements only; no member's cars,
+  parts, plans, photos or accounts are touched.
   Opening a group shows its members as **@usernames only** (never
   emails) with when they joined, and the shared builds of its
   members — cover photo, car, @username, parts fitted / tracked,
@@ -118,7 +123,9 @@ Car Mods app, rebuilt as standalone deployable code.
   groups themselves:
   `GET /api/groups`, `POST /api/groups`,
   `GET /api/groups/:id`, `POST /api/groups/:id/join`,
-  `POST /api/groups/:id/leave` (all signed in only).
+  `POST /api/groups/:id/leave`,
+  `DELETE /api/groups/:id` (signed in only — deleting is group
+  admin, i.e. the creator, only, 403 otherwise) (all signed in only).
 - **User lookup.** Signed-in users can look up another user in the
   **Community** dropdown in the top bar (**Find a user** tab): type a
   username, with or without the @, at least 2 characters. Search returns at most 10
@@ -599,6 +606,7 @@ vehicle, and it never scrapes a reg-check website.
   `POST /api/groups` (signed in only — create a group; creator joins automatically),
   `GET /api/groups/:id` (signed in only — group members as @usernames and its members' shared builds only),
   `POST /api/groups/:id/join` and `POST /api/groups/:id/leave` (signed in only),
+  `DELETE /api/groups/:id` (signed in only — group admin, i.e. the creator, only),
   `GET /api/groups/:id/meets` (signed in only — that group's meet announcements, upcoming first then past),
   `POST /api/groups/:id/meets`, `PATCH /api/groups/:id/meets/:meetId`, `DELETE /api/groups/:id/meets/:meetId` (signed in only — group admin, i.e. the creator, only),
   `GET/POST/DELETE /api/follows/:carId` (signed in only — follow status,
