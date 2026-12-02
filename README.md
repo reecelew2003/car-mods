@@ -39,7 +39,13 @@ Car Mods app, rebuilt as standalone deployable code.
   count next to the Follow button. Signed-out visitors see the
   comments and a "Log in to comment" prompt instead of the box.
   If the owner stops sharing, the comments disappear with the build,
-  and deleting a car deletes its comments.
+  and deleting a car deletes its comments. The owner can also see the
+  comments on their own builds from the garage, without opening the
+  share link: a car with comments shows "💬 N" on its button in the
+  garage, and the Comments card on the car view lists them newest
+  first (with an "Open shared build" link and a reply box while the
+  car is shared). A car that isn't shared has no comments, so the
+  card just says sharing needs to be on first.
   The owner's social links (only the ones they set on their My
   Profile page) are shown on the shared build next to the
   **Follow this build** button, as clickable links opening in a new
@@ -438,6 +444,16 @@ On a car's page, the **Photos** section (above the Section dropdown) lets the ow
 - **Sharing:** photos of a shared build are visible to anyone with the share link, in the share view's Photos section. Photos of a private (unshared) car are never exposed — the photo endpoint returns 404 for anyone but the owner, and the share endpoint only includes photos for shared cars.
 - **Safety:** the server checks each upload's file type from its magic bytes (never from the filename or a client-supplied type), so a renamed non-image file is rejected. Endpoints: `GET/POST /api/cars/:carId/photos`, `PATCH/DELETE /api/photos/:id`, `GET /api/photos/:id` (owner, or anyone when the car is shared — 401 when signed out for the owner endpoints, 404 for another user's car or a private car's photo).
 
+## Photo map — photos pinned where they were taken
+
+Open the **📍 Photo map** link in the **Community** dropdown in the top bar, or go to `/map`. It shows a map of the UK with a pin for every photo spot anyone has posted.
+
+- **Posting a spot:** tap the map to drop a pin where the photo was taken, choose a photo (JPEG, PNG or WebP, up to 5 MB — resized in the browser first, max 1600px on the long edge, like car photos), add an optional caption (up to 200 characters) and optionally link one of your own cars, then tap **Post photo spot**. You can also type the latitude and longitude instead of tapping. Your location is never detected automatically — there is no "use my location" button, and the pin is only ever where you tap or type.
+- **Public by design:** posting a spot shares that photo and its exact pin with every signed-in user, like a shared build — the page says so, and warns not to pin a home address or anywhere private. A spot does not need to be linked to a car, and the car does not need to be shared. Signed-out visitors cannot see the map at all.
+- **Pins:** tap a pin to see the photo, its caption, who posted it (@username only, never an email), the car it is linked to (if any) and when it was posted. The same spots are also listed below the map, newest first, with a **Show on map** button on each one — so the list still works if the map library fails to load.
+- **Deleting:** only the person who posted a spot (or a site admin) can delete it, from the pin's popup or from the list below the map (delete asks first). Deleting a car does not delete its photo spots — a spot is its own post, not part of the build.
+- **Map:** the map is Leaflet with OpenStreetMap tiles (no API key needed), centred on the UK. Endpoints: `GET /api/photo-spots` (signed in only, newest first, up to 200), `POST /api/photo-spots` (signed in only, 20 per user per hour), `GET /api/photo-spots/:id/photo` (signed in only), `DELETE /api/photo-spots/:id` (poster or site admin only). Latitude must be −90 to 90 and longitude −180 to 180, and the photo type is checked from its magic bytes, never from the filename.
+
 ## Service kit finder
 
 At the bottom of the **Maintenance** section, **Find service kits**
@@ -532,6 +548,7 @@ vehicle, and it never scrapes a reg-check website.
 
 - **Usernames and following:** pick a public @username in the account menu (3–20 characters, letters/numbers/underscores, unique, **permanent once set — it can never be changed or removed**); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
 - **Photos:** add photos to a build (up to 10 per car, 5 MB each, JPEG/PNG/WebP, stored in Postgres so they survive redeploys), with captions, a gallery with a lightbox, and the first photo as the car's cover image. Photos of shared builds are visible on the share link; private cars' photos are never exposed — see "Photos" above.
+- **Photo map:** photographers post photos pinned where they were taken on a separate **Photo map** page (`/map`, linked from the **Community** dropdown) — tap the map to drop a pin, with a photo, optional caption and optional link to one of your own cars. Pins are public to all signed-in users, show the photographer's @username only, and only the poster (or a site admin) can delete one — see "Photo map" above.
 - **Suggested builds:** discover other people's shared builds in the
   **Community** dropdown (**Suggested builds** tab) — cover photo,
   car, @username, parts fitted / tracked and follower count, with an
@@ -652,6 +669,7 @@ vehicle, and it never scrapes a reg-check website.
   `POST /api/cars/:id/regenerate-share`,
   `GET /api/share/:token` (public, read-only — returns the shared car, parts, plans, photos, owner @username, the owner's social links, follower count, comment count and the viewer's follow state),
   `GET /api/share/:token/comments` (public — anyone with the share link can read the comments, newest first; @usernames only, never emails),
+  `GET /api/cars/:id/comments` (owner only — the comments on your own build, from the garage; an unshared car returns an empty list),
   `POST /api/share/:token/comments` (signed in only — post a comment on a shared build, up to 1000 characters, limited to 10 per user per hour),
   `DELETE /api/comments/:id` (signed in only — the comment's author, or the owner of the build, only),
   `GET /api/admin/stats` (admin only — 403 for everyone else),

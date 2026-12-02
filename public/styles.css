@@ -408,3 +408,17 @@ a.community-tab {
 .comment-card .comment-body { white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
 #share-comment-input { min-height:80px; resize:vertical; font-family:inherit; }
 #share-comment-count { margin-left:auto; }
+/* Photo map (/map): the Leaflet map needs a set height, and its
+   internal panes must stay inside the page's stacking order so
+   dropdowns still open above it. Spot photos in popups and in the
+   list below the map are capped so a tall phone photo never takes
+   over the page. */
+#photo-map { height:420px; border-radius:12px; border:1px solid var(--border); margin-top:12px; position:relative; z-index:0; }
+#photo-map .leaflet-container { font-family:inherit; }
+.spot-popup img { display:block; max-width:220px; max-height:160px; border-radius:8px; margin-bottom:6px; }
+/* Leaflet popups are light (white background), so popup text is
+   dark — the site's light-on-dark text would be unreadable here. */
+.spot-popup p { margin:4px 0; font-size:13px; color:#1f2937; }
+.spot-popup .muted { color:#4b5563; }
+.spot-photo { display:block; max-width:100%; max-height:260px; border-radius:10px; margin:8px 0; }
+@media (max-width:640px) { #photo-map { height:340px; } }

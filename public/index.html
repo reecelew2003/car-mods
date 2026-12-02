@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Car Mods — Track parts &amp; plans for any car</title>
 <link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 </head>
 <body>
 <header class="topbar hero">
@@ -26,6 +27,7 @@
             <button data-community-tab="following" class="community-tab active" type="button">Following</button>
             <button data-community-tab="suggested" class="community-tab" type="button">Suggested builds</button>
             <a class="community-tab community-groups-tab" href="/groups" role="menuitem">Car groups</a>
+            <a class="community-tab community-groups-tab" href="/map" role="menuitem">📍 Photo map</a>
             <button data-community-tab="lookup" class="community-tab" type="button">Find a user</button>
           </nav>
           <div id="community-pane-following">
@@ -205,6 +207,39 @@
     </div>
   </section>
 
+  <!-- Photo map (shown at /map, signed in) -->
+  <section id="map-view" class="card hidden">
+    <div class="row between">
+      <h2>📍 Photo map</h2>
+      <a class="btn" href="/">Back to garage</a>
+    </div>
+    <p class="muted">Photos pinned where they were taken — tap a pin to see the photo, who took it and which car it’s linked to. Posting a spot shares that photo and its exact pin with every signed-in user, so don’t pin your home address or anywhere private.</p>
+    <div id="photo-map"></div>
+    <p id="map-error" class="error hidden"></p>
+    <h3>Post a photo spot</h3>
+    <p class="muted">Tap the map to drop a pin where the photo was taken — that’s how the location is set. You can also type the latitude and longitude below. Your location is never detected automatically.</p>
+    <form id="post-spot-form" class="form-grid">
+      <label>Photo (JPEG, PNG or WebP, up to 5 MB)
+        <input id="spot-photo-input" type="file" accept="image/jpeg,image/png,image/webp" required>
+      </label>
+      <label>Link to one of your cars (optional)
+        <select id="spot-car-select"><option value="">No car — just the photo</option></select>
+      </label>
+      <input id="spot-caption-input" placeholder="Caption (optional)" maxlength="200" autocomplete="off" class="span2">
+      <label>Latitude
+        <input id="spot-lat-input" type="number" step="any" min="-90" max="90" placeholder="e.g. 51.558" required>
+      </label>
+      <label>Longitude
+        <input id="spot-lng-input" type="number" step="any" min="-180" max="180" placeholder="e.g. -1.781" required>
+      </label>
+      <button class="btn primary span2" type="submit" id="post-spot-btn">Post photo spot</button>
+    </form>
+    <p id="spot-status" class="muted"></p>
+    <h3>Photo spots</h3>
+    <p class="muted">Newest first — the same spots as on the map, in a list.</p>
+    <div id="photo-spots-list"><p class="muted">Loading…</p></div>
+  </section>
+
   <!-- My Profile (shown at /profile, signed in) -->
   <section id="profile-view" class="card hidden">
     <div class="row between">
@@ -345,6 +380,17 @@
         <button id="photo-upload-btn" class="btn primary" type="button">Add photos</button>
       </div>
       <p id="photo-status" class="muted"></p>
+    </section>
+
+    <!-- Comments on this build (owner) -->
+    <section class="card" id="garage-comments-section">
+      <div class="row between">
+        <h3 id="garage-comments-heading">Comments on this build</h3>
+        <a id="garage-comments-open-share" class="btn small hidden" href="#" target="_blank" rel="noopener">Open shared build</a>
+      </div>
+      <p id="garage-comments-note" class="muted"></p>
+      <div id="garage-comments-list"><p class="muted">Loading…</p></div>
+      <div id="garage-comment-form-wrap"></div>
     </section>
 
     <!-- Car sections — one dropdown, not a tab bar -->
@@ -570,6 +616,7 @@
   </div>
 </div>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

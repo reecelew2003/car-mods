@@ -15,6 +15,9 @@
 // build: anyone with the link can read them, signed-in users can post
 // one (GET/POST /api/share/:token/comments), and a comment can be
 // deleted by its author or by the build owner (DELETE /api/comments/:id).
+// The owner can also read their own builds' comments from the garage
+// (GET /api/cars/:id/comments, owner only; the garage car list carries
+// a comment count per car), without opening the share link.
 // There is no public (signed-out) list of other users' cars —
 // discovery is signed-in only, via the Suggested builds tab in the
 // Community dropdown (GET /api/suggested-builds), which lists only
@@ -96,6 +99,17 @@
 // a private car are never exposed. Uploads are sent as base64 JSON
 // (no new dependency), resized in the browser first so they stay
 // small. The first photo is the car's cover image.
+//
+// Photo map: signed-in users can post a photo spot on the separate
+// /map page (GET /api/photo-spots, POST /api/photo-spots) — a photo
+// pinned where it was taken, shown on a Leaflet map (OpenStreetMap
+// tiles, no API key) centred on the UK. A spot is public to all
+// signed-in users, like a shared build: posting one means sharing
+// that photo and that pin. The pin is placed by tapping the map
+// (never by auto-detecting the user's location), and the form warns
+// not to pin a home address. Spots show the photographer's
+// @username only, never emails; only the poster (or a site admin)
+// can delete one (DELETE /api/photo-spots/:id).
 const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
@@ -122,6 +136,7 @@ const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 // accepts up to 8 MB for photo uploads only; the global parser below
 // skips bodies that are already parsed.
 app.use('/api/cars/:carId/photos', express.json({ limit: '8mb' }));
+app.use('/api/photo-spots', express.json({ limit: '8mb' }));
 app.use(express.json({ limit: '256kb' }));
 
 // Session loading runs before visit logging, so a signed-in visitor's
@@ -338,6 +353,19 @@ async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_comments_car_id ON comments(car_id);
+    CREATE TABLE IF NOT EXISTS photo_spots (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      car_id INTEGER REFERENCES cars(id) ON DELETE SET NULL,
+      filename TEXT NOT NULL,
+      content_type TEXT NOT NULL,
+      data BYTEA NOT NULL,
+      caption TEXT,
+      lat DOUBLE PRECISION NOT NULL,
+      lng DOUBLE PRECISION NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_photo_spots_created_at ON photo_spots(created_at);
     CREATE TABLE IF NOT EXISTS parts (
       id SERIAL PRIMARY KEY,
       car_id INTEGER NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
@@ -1658,6 +1686,29 @@ app.post('/api/share/:token/comments', dbRequired, requireAuth, asyncHandler(asy
   res.status(201).json(commentJson({ ...rows[0], posted_by_username: req.user.username || null }, req.user.id, car.user_id));
 }));
 
+// ---- Comments in the owner's garage --------------------------------------
+// The owner can read (and delete) the comments on their own builds
+// without opening the share link. Owner only: another user's car is
+// 403 here (a missing car is 404), so a car id cannot be used to
+// read someone else's comments. An unshared car simply has no
+// comments, so this returns an empty list — never an error. Deleting reuses DELETE /api/comments/:id
+// (the owner may delete any comment on their own car); replying
+// reuses POST /api/share/:token/comments, so it only works while
+// the car is shared.
+app.get('/api/cars/:id/comments', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const { rows: carRows } = await pool.query('SELECT * FROM cars WHERE id = $1', [req.params.id]);
+  const car = carRows[0];
+  if (!car) return res.status(404).json({ error: 'Car not found.' });
+  if (Number(car.user_id) !== Number(req.user.id)) return res.status(403).json({ error: 'Only the owner of this build can see its comments from the garage.' });
+  const { rows } = await pool.query(
+    `SELECT cm.id, cm.car_id, cm.user_id, cm.body, cm.created_at, u.username AS posted_by_username
+     FROM comments cm LEFT JOIN users u ON u.id = cm.user_id
+     WHERE cm.car_id = $1
+     ORDER BY cm.created_at DESC, cm.id DESC`,
+    [car.id]);
+  res.json(rows.map((r) => commentJson(r, req.user.id, car.user_id)));
+}));
+
 app.delete('/api/comments/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   const commentId = Number(req.params.id);
   if (!commentId) return res.status(404).json({ error: 'Comment not found.' });
@@ -2517,7 +2568,9 @@ app.get('/api/cars', dbRequired, requireAuth, asyncHandler(async (req, res) => {
   // cover_photo_id is the first photo of the car (its cover image);
   // the binary itself is never included in the list response.
   const { rows } = await pool.query(
-    `SELECT c.*, ${COVER_PHOTO_SQL} FROM cars c WHERE user_id = $1 ORDER BY created_at ASC, id ASC`, [req.user.id]);
+    `SELECT c.*, ${COVER_PHOTO_SQL},
+       (SELECT COUNT(*)::int FROM comments WHERE car_id = c.id) AS comment_count
+     FROM cars c WHERE user_id = $1 ORDER BY created_at ASC, id ASC`, [req.user.id]);
   res.json(rows);
 }));
 
@@ -2956,6 +3009,159 @@ app.delete('/api/photos/:id', dbRequired, requireAuth, asyncHandler(async (req, 
   if (!car) return res.status(404).json({ error: 'Photo not found.' });
   await pool.query('DELETE FROM car_photos WHERE id = $1', [req.params.id]);
   res.json({ ok: true });
+}));
+
+// ---- Photo map: photo spots pinned on a map (/map) ----------------------
+// Signed-in only, for listing and for posting — there is no
+// signed-out version, matching Suggested builds. A spot is a photo
+// pinned where it was taken: the poster taps the map to drop the
+// pin (the browser's location is never auto-detected), and posting
+// it means sharing that photo and that exact pin with every
+// signed-in user, like a shared build. A spot does NOT need to be
+// linked to a car, and it does not need the car to be shared —
+// but when a car is linked, it must be one of the poster's own.
+// Only @usernames are ever returned, never emails or user_ids;
+// `can_delete` tells the viewer whether they may delete the spot,
+// so the frontend never needs an id to decide. Posting is
+// rate-limited (20 per user per hour) so one account cannot flood
+// the map. Photos are stored as bytea, same as car photos, and
+// the type is checked from the magic bytes, never from the
+// filename or a client-supplied type.
+const photoSpotCreateRate = new Map(); // userId -> [timestamps]
+function photoSpotCreateAllowed(userId) {
+  const now = Date.now();
+  const recent = (photoSpotCreateRate.get(userId) || []).filter((t) => now - t < 3600 * 1000);
+  if (recent.length >= 20) return false;
+  recent.push(now);
+  photoSpotCreateRate.set(userId, recent);
+  return true;
+}
+// Latitude -90..90, longitude -180..180. Returns the number, or
+// undefined when the value is missing or out of range.
+function parseLatitude(v) {
+  if (v === '' || v === null || v === undefined) return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < -90 || n > 90) return undefined;
+  return n;
+}
+function parseLongitude(v) {
+  if (v === '' || v === null || v === undefined) return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < -180 || n > 180) return undefined;
+  return n;
+}
+function parseSpotCaption(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  const caption = String(v).trim();
+  if (caption.length > 200) return undefined;
+  return caption || null;
+}
+function photoSpotJson(row, viewer) {
+  const carLabel = [row.car_year, row.car_make, row.car_model, row.car_trim].filter(Boolean).join(' ');
+  return {
+    id: row.id,
+    caption: row.caption || null,
+    lat: row.lat,
+    lng: row.lng,
+    posted_by_username: row.posted_by_username || null,
+    car_id: row.car_id || null,
+    car_label: carLabel || null,
+    created_at: row.created_at,
+    photo_url: '/api/photo-spots/' + row.id + '/photo',
+    can_delete: !!viewer && (Number(viewer.id) === Number(row.user_id) || isAdminUser(viewer)),
+  };
+}
+
+app.get('/api/photo-spots', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT ps.id, ps.user_id, ps.car_id, ps.caption, ps.lat, ps.lng, ps.created_at,
+            u.username AS posted_by_username,
+            c.make AS car_make, c.model AS car_model, c.year AS car_year, c.trim AS car_trim
+     FROM photo_spots ps
+     LEFT JOIN users u ON u.id = ps.user_id
+     LEFT JOIN cars c ON c.id = ps.car_id
+     ORDER BY ps.created_at DESC, ps.id DESC
+     LIMIT 200`);
+  res.json(rows.map((r) => photoSpotJson(r, req.user)));
+}));
+
+app.post('/api/photo-spots', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const raw = String(b.data || '').trim();
+  if (!raw) return res.status(400).json({ error: 'Choose a photo to upload.' });
+  const base64 = raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw;
+  if (!/^[A-Za-z0-9+/=]+$/.test(base64.replace(/\s+/g, ''))) {
+    return res.status(400).json({ error: 'That photo could not be read — try uploading it again.' });
+  }
+  let buf;
+  try { buf = Buffer.from(base64, 'base64'); } catch (e) {
+    return res.status(400).json({ error: 'That photo could not be read — try uploading it again.' });
+  }
+  if (!buf.length) return res.status(400).json({ error: 'That photo is empty.' });
+  if (buf.length > MAX_PHOTO_BYTES) return res.status(400).json({ error: 'That photo is over 5 MB — pick a smaller one.' });
+  const contentType = detectImageType(buf);
+  if (!contentType) return res.status(400).json({ error: 'Only JPEG, PNG or WebP photos are allowed.' });
+  const lat = parseLatitude(b.lat);
+  if (lat === undefined) return res.status(400).json({ error: 'Pick a spot on the map — tap the map to drop a pin.' });
+  const lng = parseLongitude(b.lng);
+  if (lng === undefined) return res.status(400).json({ error: 'Pick a spot on the map — tap the map to drop a pin.' });
+  const caption = parseSpotCaption(b.caption);
+  if (caption === undefined) return res.status(400).json({ error: 'Caption is too long — keep it under 200 characters.' });
+  let carId = null;
+  if (b.car_id !== '' && b.car_id !== null && b.car_id !== undefined) {
+    const car = await ownCar(req.user.id, b.car_id);
+    if (!car) return res.status(404).json({ error: 'That car is not in your garage.' });
+    carId = car.id;
+  }
+  if (!photoSpotCreateAllowed(req.user.id)) return res.status(429).json({ error: 'Too many photo spots posted — please wait a while and try again.' });
+  const ext = contentType === 'image/png' ? '.png' : contentType === 'image/webp' ? '.webp' : '.jpg';
+  const filename = (String(b.filename || 'photo').split(/[\\/]/).pop() || 'photo')
+    .replace(/[^\w.\- ]+/g, '').trim().slice(0, 80) || 'photo';
+  const safeName = filename.includes('.') ? filename : filename + ext;
+  const { rows } = await pool.query(
+    `INSERT INTO photo_spots (user_id, car_id, filename, content_type, data, caption, lat, lng)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     RETURNING id, user_id, car_id, caption, lat, lng, created_at`,
+    [req.user.id, carId, safeName, contentType, buf, caption, lat, lng]
+  );
+  const row = { ...rows[0], posted_by_username: req.user.username || null, car_make: null, car_model: null, car_year: null, car_trim: null };
+  if (carId) {
+    const carRows = await pool.query('SELECT make, model, year, trim FROM cars WHERE id = $1', [carId]);
+    if (carRows.rows[0]) {
+      row.car_make = carRows.rows[0].make;
+      row.car_model = carRows.rows[0].model;
+      row.car_year = carRows.rows[0].year;
+      row.car_trim = carRows.rows[0].trim;
+    }
+  }
+  res.status(201).json(photoSpotJson(row, req.user));
+}));
+
+// Serves one photo spot's binary, signed-in users only. A spot is
+// public to signed-in users by design, so there is no per-spot
+// access check beyond sign-in — but the id still 404s when missing.
+app.get('/api/photo-spots/:id/photo', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    'SELECT data, content_type FROM photo_spots WHERE id = $1', [req.params.id]);
+  const row = rows[0];
+  if (!row) return res.status(404).json({ error: 'Photo not found.' });
+  res.setHeader('Content-Type', row.content_type);
+  res.setHeader('Content-Length', row.data.length);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.send(row.data);
+}));
+
+app.delete('/api/photo-spots/:id', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const spotId = Number(req.params.id);
+  if (!spotId) return res.status(404).json({ error: 'Photo spot not found.' });
+  const { rows } = await pool.query('SELECT id, user_id FROM photo_spots WHERE id = $1', [spotId]);
+  const spot = rows[0];
+  if (!spot) return res.status(404).json({ error: 'Photo spot not found.' });
+  if (Number(spot.user_id) !== Number(req.user.id) && !isAdminUser(req.user)) {
+    return res.status(403).json({ error: 'Only the person who posted this photo spot, or a site admin, can delete it.' });
+  }
+  await pool.query('DELETE FROM photo_spots WHERE id = $1', [spotId]);
+  res.json({ deleted: true, id: spotId });
 }));
 
 // ---- Service-kit finder (signed-in users only) --------------------------

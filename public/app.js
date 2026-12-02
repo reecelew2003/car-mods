@@ -640,6 +640,7 @@ function showAuth() {
   $('#admin-view').classList.add('hidden');
   $('#profile-view').classList.add('hidden');
   $('#groups-view').classList.add('hidden');
+  $('#map-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   closeUserMenu();
   closeCommunityMenu();
@@ -666,6 +667,7 @@ function showApp(user) {
   $('#admin-view').classList.add('hidden');
   $('#profile-view').classList.add('hidden');
   $('#groups-view').classList.add('hidden');
+  $('#map-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -986,7 +988,11 @@ function renderCars() {
     // The first photo is the cover image — shown as a thumbnail on
     // the garage button when the car has one.
     const thumb = c.cover_photo_id ? `<img class="car-thumb" src="/api/photos/${c.cover_photo_id}" alt="">` : '';
-    return `<button class="btn ${c.id === selectedCarId ? 'active' : ''}" data-car="${c.id}">${thumb}<span>${esc(label)}${c.registration ? ' · ' + esc(c.registration) : ''}</span></button>`;
+    // Comment count, only when the car has comments — the owner can
+    // see them from the garage (Comments card on the car view) without
+    // opening the share link.
+    const commentBadge = (c.comment_count || 0) > 0 ? ` · 💬 ${c.comment_count}` : '';
+    return `<button class="btn ${c.id === selectedCarId ? 'active' : ''}" data-car="${c.id}">${thumb}<span>${esc(label)}${c.registration ? ' · ' + esc(c.registration) : ''}${commentBadge}</span></button>`;
   }).join('');
   document.querySelectorAll('#car-list [data-car]').forEach((b) => {
     b.onclick = () => { selectedCarId = Number(b.dataset.car); renderCars(); loadSelected(); };
@@ -1032,6 +1038,7 @@ async function loadSelected() {
   renderPlans();
   renderMaintenance();
   renderPhotos();
+  renderGarageComments(car);
   // Service-kit results are per car — clear them when the car changes.
   serviceKitResults = [];
   const kitBox = $('#service-kit-results');
@@ -1285,6 +1292,7 @@ function showGroupsView(user, groupId) {
   $('#admin-view').classList.add('hidden');
   $('#app-view').classList.add('hidden');
   $('#profile-view').classList.add('hidden');
+  $('#map-view').classList.add('hidden');
   $('#groups-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -1896,6 +1904,205 @@ function publicProfileHtml(data, preview) {
     }).join('') : `<p class="muted">@${esc(data.username)} hasn’t shared any builds yet.</p>`}`;
 }
 
+// ---- Photo map (/map, a separate page) ------------------------------
+// A Leaflet map (OpenStreetMap tiles, no API key) centred on the
+// UK, with a pin for every photo spot. Signed-in users post a spot
+// by tapping the map to drop a pin — their location is never
+// auto-detected, and there is no "use my location" button. Posting
+// a spot shares that photo and its exact pin with every signed-in
+// user, like a shared build, and the form says so (and warns not
+// to pin a home address). Pins show a popup with the photo,
+// caption, @username, linked car and date; the same spots are
+// also listed below the map, newest first, so the page is still
+// useful if Leaflet fails to load. Only the poster (or a site
+// admin) can delete a spot.
+let photoMap = null;
+let photoMapMarkers = null;
+let photoMapPickMarker = null;
+let photoSpots = [];
+
+function showMapView(user) {
+  currentUser = user;
+  $('#auth-view').classList.add('hidden');
+  $('#share-view').classList.add('hidden');
+  $('#admin-view').classList.add('hidden');
+  $('#app-view').classList.add('hidden');
+  $('#profile-view').classList.add('hidden');
+  $('#groups-view').classList.add('hidden');
+  $('#map-view').classList.remove('hidden');
+  $('#user-bar').classList.remove('hidden');
+  setUserIdentity(user);
+  closeUserMenu();
+  closeCommunityMenu();
+  $('#admin-link').classList.toggle('hidden', !user.is_admin);
+  initPhotoMap();
+  loadSpotCars();
+  loadPhotoSpots();
+}
+
+function initPhotoMap() {
+  const err = $('#map-error');
+  if (!window.L) {
+    if (err) {
+      err.textContent = 'The map could not be loaded just now (the map library did not load) — the photo spots list below still works.';
+      err.classList.remove('hidden');
+    }
+    return;
+  }
+  if (err) err.classList.add('hidden');
+  if (!photoMap) {
+    photoMap = L.map('photo-map').setView([54, -2], 6);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    }).addTo(photoMap);
+    photoMapMarkers = L.layerGroup().addTo(photoMap);
+    // Leaflet popups are built from HTML strings, so the Delete
+    // button inside one is wired when the popup opens.
+    photoMap.on('popupopen', (e) => {
+      const btn = e.popup.getElement() && e.popup.getElement().querySelector('[data-spot-del]');
+      if (btn) btn.onclick = () => deletePhotoSpot(Number(btn.dataset.spotDel));
+    });
+    // Tap the map to drop the pin for a new spot — this is the
+    // only way a location is set; nothing auto-detects it.
+    photoMap.on('click', (e) => {
+      const lat = e.latlng.lat;
+      const lng = e.latlng.lng;
+      $('#spot-lat-input').value = lat.toFixed(5);
+      $('#spot-lng-input').value = lng.toFixed(5);
+      if (photoMapPickMarker) photoMapPickMarker.setLatLng(e.latlng);
+      else photoMapPickMarker = L.marker(e.latlng).addTo(photoMap);
+      photoMapPickMarker.bindPopup('Your pin — post the spot below to save it.').openPopup();
+    });
+  } else {
+    // The map was built while hidden once; tell Leaflet to re-measure.
+    setTimeout(() => photoMap.invalidateSize(), 0);
+  }
+}
+
+async function loadSpotCars() {
+  const select = $('#spot-car-select');
+  if (!select) return;
+  try {
+    const list = await api('/api/cars');
+    const current = select.value;
+    select.innerHTML = '<option value="">No car — just the photo</option>' + list.map((c) => {
+      const label = [c.year, c.make, c.model, c.trim].filter(Boolean).join(' ');
+      return `<option value="${c.id}">${esc(label)}</option>`;
+    }).join('');
+    select.value = current;
+  } catch (e) {
+    // The car dropdown is optional — posting still works without it.
+  }
+}
+
+function spotPopupHtml(spot) {
+  const who = spot.posted_by_username ? '@' + spot.posted_by_username : 'a Car Mods user';
+  const when = spot.created_at ? new Date(spot.created_at).toLocaleDateString('en-GB') : '';
+  return `<div class="spot-popup">
+    <img src="${esc(spot.photo_url)}" alt="${esc(spot.caption || 'Photo spot')}">
+    ${spot.caption ? `<p><strong>${esc(spot.caption)}</strong></p>` : ''}
+    <p class="muted">By ${esc(who)}${when ? ' · ' + esc(when) : ''}${spot.car_label ? '<br>Car: ' + esc(spot.car_label) : ''}</p>
+    ${spot.can_delete ? `<button class="btn small danger" data-spot-del="${spot.id}" type="button">Delete spot</button>` : ''}
+  </div>`;
+}
+
+function renderPhotoSpots() {
+  const box = $('#photo-spots-list');
+  if (photoMapMarkers) {
+    photoMapMarkers.clearLayers();
+    for (const spot of photoSpots) {
+      const marker = L.marker([spot.lat, spot.lng]);
+      marker.bindPopup(spotPopupHtml(spot));
+      photoMapMarkers.addLayer(marker);
+    }
+  }
+  if (!box) return;
+  if (!photoSpots.length) {
+    box.innerHTML = '<p class="muted">No photo spots yet — tap the map to drop a pin and post the first one.</p>';
+    return;
+  }
+  box.innerHTML = photoSpots.map((spot) => {
+    const who = spot.posted_by_username ? '@' + spot.posted_by_username : 'a Car Mods user';
+    const when = spot.created_at ? new Date(spot.created_at).toLocaleDateString('en-GB') : '';
+    return `<div class="part">
+      <div class="row between"><h4>${spot.caption ? esc(spot.caption) : 'Photo spot'}</h4><span>${esc(when)}</span></div>
+      <img class="spot-photo" src="${esc(spot.photo_url)}" alt="${esc(spot.caption || 'Photo spot')}">
+      <div class="meta">By ${esc(who)}${spot.car_label ? ' · ' + esc(spot.car_label) : ''} · ${Number(spot.lat).toFixed(4)}, ${Number(spot.lng).toFixed(4)}</div>
+      <div class="row">
+        <button class="btn small" data-spot-show="${spot.id}" type="button">Show on map</button>
+        ${spot.can_delete ? `<button class="btn small danger" data-spot-del="${spot.id}" type="button">Delete spot</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('[data-spot-show]').forEach((b) => {
+    b.onclick = () => {
+      const spot = photoSpots.find((s) => s.id === Number(b.dataset.spotShow));
+      if (!spot || !photoMap) return;
+      photoMap.setView([spot.lat, spot.lng], 12);
+      const marker = photoMapMarkers.getLayers().find((m) => {
+        const ll = m.getLatLng();
+        return ll.lat === spot.lat && ll.lng === spot.lng;
+      });
+      if (marker) marker.openPopup();
+      document.getElementById('photo-map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+  });
+  box.querySelectorAll('[data-spot-del]').forEach((b) => {
+    b.onclick = () => deletePhotoSpot(Number(b.dataset.spotDel));
+  });
+}
+
+async function loadPhotoSpots() {
+  const box = $('#photo-spots-list');
+  try {
+    photoSpots = await api('/api/photo-spots');
+    renderPhotoSpots();
+  } catch (e) {
+    if (box) box.innerHTML = `<p class="muted">Photo spots could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
+async function deletePhotoSpot(spotId) {
+  if (!confirm('Delete this photo spot? This can’t be undone.')) return;
+  try {
+    await api('/api/photo-spots/' + spotId, 'DELETE');
+    loadPhotoSpots();
+  } catch (e) { alert(e.message); }
+}
+
+$('#post-spot-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const status = $('#spot-status');
+  const input = $('#spot-photo-input');
+  const files = [...(input.files || [])];
+  if (!files.length) { status.textContent = 'Choose a photo first.'; return; }
+  const lat = $('#spot-lat-input').value.trim();
+  const lng = $('#spot-lng-input').value.trim();
+  if (!lat || !lng) { status.textContent = 'Tap the map to drop a pin first.'; return; }
+  const caption = ($('#spot-caption-input').value || '').trim();
+  const carId = $('#spot-car-select').value || null;
+  status.textContent = 'Uploading…';
+  try {
+    const data = await fileToResizedDataUrl(files[0]);
+    if (!data) throw new Error('That photo could not be read.');
+    await api('/api/photo-spots', 'POST', {
+      data,
+      filename: files[0].name,
+      caption,
+      lat: Number(lat),
+      lng: Number(lng),
+      car_id: carId ? Number(carId) : null,
+    });
+    status.textContent = 'Photo spot posted.';
+    e.target.reset();
+    if (photoMapPickMarker) { photoMap.removeLayer(photoMapPickMarker); photoMapPickMarker = null; }
+    loadPhotoSpots();
+  } catch (err) {
+    status.textContent = err.message;
+  }
+});
+
 // ---- My Profile (/profile) ------------------------------------------------
 // The signed-in user's own profile page: their @username, their
 // social links (add / edit / remove, saved with PATCH
@@ -1909,6 +2116,7 @@ function showProfileView(user) {
   $('#admin-view').classList.add('hidden');
   $('#app-view').classList.add('hidden');
   $('#groups-view').classList.add('hidden');
+  $('#map-view').classList.add('hidden');
   $('#profile-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -2613,6 +2821,7 @@ async function loadShare(token) {
   $('#app-view').classList.add('hidden');
   $('#profile-view').classList.add('hidden');
   $('#groups-view').classList.add('hidden');
+  $('#map-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   const view = $('#share-view');
   view.classList.remove('hidden');
@@ -2787,6 +2996,99 @@ async function loadShareComments(token, me, shareData) {
         try {
           await api('/api/comments/' + btn.dataset.commentDelete, 'DELETE');
           loadShareComments(token, me, shareData);
+        } catch (e) { alert(e.message); }
+      };
+    });
+  } catch (e) {
+    list.innerHTML = `<p class="muted">Comments could not be loaded just now (${esc(e.message)}).</p>`;
+  }
+}
+
+// ---- Comments on a car, seen from the owner's garage ---------------------
+// Same comments as on the share view, but the owner does not have to
+// open the share link to check them. The garage car list carries a
+// comment count (💬 N, only when there are comments). An unshared car
+// has no comments, so the card just says sharing needs to be on first
+// — never an error. The owner can delete any comment on their own
+// car from here, and can reply while the car is shared (the reply
+// goes through the share-comments endpoint, so it only works while
+// sharing is on).
+async function renderGarageComments(car) {
+  const section = $('#garage-comments-section');
+  if (!section) return;
+  const heading = $('#garage-comments-heading');
+  const note = $('#garage-comments-note');
+  const list = $('#garage-comments-list');
+  const formWrap = $('#garage-comment-form-wrap');
+  const openShare = $('#garage-comments-open-share');
+  const shared = !!car.shared && !!car.share_token;
+  if (openShare) {
+    openShare.classList.toggle('hidden', !shared);
+    if (shared) openShare.href = location.origin + '/share/' + car.share_token;
+  }
+  if (formWrap) formWrap.innerHTML = '';
+  if (!shared) {
+    if (heading) heading.textContent = 'Comments on this build';
+    if (note) note.textContent = 'Sharing is off for this car — turn sharing on and people who open your build can leave comments here.';
+    if (list) list.innerHTML = '';
+    return;
+  }
+  if (note) note.textContent = 'Comments people have left on your shared build, newest first. You can delete any of them, and reply below.';
+  if (list) list.innerHTML = '<p class="muted">Loading…</p>';
+  // Reply form (owner, while shared).
+  if (formWrap) {
+    formWrap.innerHTML = `
+      <div class="row" style="margin-top:12px">
+        <textarea id="garage-comment-input" rows="3" maxlength="1000" placeholder="Reply as the build owner… (up to 1000 characters)"></textarea>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="garage-comment-post-btn" class="btn primary" type="button">Post reply</button>
+        <span id="garage-comment-status" class="muted"></span>
+      </div>`;
+    const postBtn = $('#garage-comment-post-btn');
+    postBtn.onclick = async () => {
+      const input = $('#garage-comment-input');
+      const status = $('#garage-comment-status');
+      const body = (input.value || '').trim();
+      if (!body) { if (status) status.textContent = 'Write a comment first.'; return; }
+      postBtn.disabled = true;
+      try {
+        await api('/api/share/' + encodeURIComponent(car.share_token) + '/comments', 'POST', { body });
+        input.value = '';
+        if (status) status.textContent = 'Reply posted.';
+        renderGarageComments(car);
+        loadCars();
+      } catch (e) {
+        if (status) status.textContent = e.message;
+        postBtn.disabled = false;
+      }
+    };
+  }
+  try {
+    const comments = await api(`/api/cars/${car.id}/comments`);
+    if (heading) heading.textContent = `Comments on this build (${comments.length})`;
+    if (!comments.length) {
+      list.innerHTML = '<p class="muted">No comments yet — share your build and people can leave one.</p>';
+      return;
+    }
+    list.innerHTML = comments.map((c) => {
+      const posted = c.created_at ? new Date(c.created_at).toLocaleString('en-GB', {
+        weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit',
+      }) : '';
+      return `<div class="part comment-card">
+        <div class="row between"><h4>${c.posted_by_username ? '@' + esc(c.posted_by_username) : 'A Car Mods user'}</h4><span>${esc(posted)}</span></div>
+        <div class="comment-body">${esc(c.body)}</div>
+        ${c.can_delete ? `<div class="row"><button class="btn small danger" data-garage-comment-delete="${c.id}" type="button">Delete</button></div>` : ''}
+      </div>`;
+    }).join('');
+    list.querySelectorAll('[data-garage-comment-delete]').forEach((btn) => {
+      btn.onclick = async () => {
+        if (!window.confirm('Delete this comment? This can’t be undone.')) return;
+        try {
+          await api('/api/comments/' + btn.dataset.garageCommentDelete, 'DELETE');
+          renderGarageComments(car);
+          loadCars();
         } catch (e) { alert(e.message); }
       };
     });
@@ -3202,6 +3504,16 @@ $('#finder-by-part').onclick = () => {
     try {
       const user = await api('/api/auth/me');
       showProfileView(user);
+    } catch (e) {
+      showAuth();
+    }
+    return;
+  }
+  const mapMatch = location.pathname === '/map';
+  if (mapMatch) {
+    try {
+      const user = await api('/api/auth/me');
+      showMapView(user);
     } catch (e) {
       showAuth();
     }
