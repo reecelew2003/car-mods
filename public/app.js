@@ -1487,18 +1487,47 @@ async function loadMeets(groupId) {
     const now = Date.now();
     box.innerHTML = meets.map((m) => {
       const past = new Date(m.meet_at).getTime() < now;
+      const counts = m.rsvp_counts || { going: 0, maybe: 0, cant: 0 };
+      const goingNames = (m.going_usernames || []).map((u) => '@' + u);
+      const myRsvp = m.my_rsvp || null;
+      const rsvpBtn = (status, label) => `<button class="btn small rsvp-btn${myRsvp === status ? ' active' : ''}" data-meet-rsvp="${m.id}" data-rsvp-status="${status}" type="button" ${past ? 'disabled' : ''}>${label}</button>`;
       return `<div class="part meet-card${past ? ' meet-past' : ''}">
         <div class="row between"><h4>${esc(m.title)}</h4><span>${past ? 'Past' : 'Upcoming'}</span></div>
         <div class="meta">📅 ${esc(formatMeetDate(m.meet_at))}</div>
         <div class="meta">📍 ${esc(m.location)}</div>
         ${m.description ? `<div class="meta">${esc(m.description)}</div>` : ''}
         <div class="meta">Posted by ${m.posted_by_username ? '@' + esc(m.posted_by_username) : 'a Car Mods user'}</div>
+        <div class="meta">👥 ${counts.going} going · ${counts.maybe} maybe · ${counts.cant} can’t make it</div>
+        ${goingNames.length ? `<div class="meta">Going: ${esc(goingNames.join(', '))}</div>` : ''}
+        ${past ? '<div class="meta">RSVPs are closed for this meet.</div>' : `<div class="row rsvp-row">
+          ${rsvpBtn('going', 'Going')}
+          ${rsvpBtn('maybe', 'Maybe')}
+          ${rsvpBtn('cant', 'Can’t make it')}
+        </div>`}
         ${currentGroup && currentGroup.is_group_admin ? `<div class="row">
           <button class="btn small" data-meet-edit="${m.id}" type="button">Edit</button>
           <button class="btn small danger" data-meet-delete="${m.id}" type="button">Delete</button>
         </div>` : ''}
       </div>`;
     }).join('');
+    box.querySelectorAll('[data-meet-rsvp]').forEach((btn) => {
+      btn.onclick = async () => {
+        const meetId = Number(btn.dataset.meetRsvp);
+        const status = btn.dataset.rsvpStatus;
+        const meet = groupMeets.find((m) => m.id === meetId);
+        if (!meet) return;
+        try {
+          // Tapping the answer you already picked clears it;
+          // tapping another one switches to it.
+          if (meet.my_rsvp === status) {
+            await api('/api/groups/' + groupId + '/meets/' + meetId + '/rsvp', 'DELETE');
+          } else {
+            await api('/api/groups/' + groupId + '/meets/' + meetId + '/rsvp', 'POST', { status });
+          }
+          loadMeets(groupId);
+        } catch (e) { alert(e.message); }
+      };
+    });
     box.querySelectorAll('[data-meet-edit]').forEach((btn) => {
       btn.onclick = () => {
         const meet = groupMeets.find((m) => m.id === Number(btn.dataset.meetEdit));

@@ -124,7 +124,14 @@ Car Mods app, rebuilt as standalone deployable code.
   alike — can see the meets, upcoming first (soonest first), with
   past meets after them, greyed out and marked **Past**. Each meet
   shows its title, date and time, location, details, and who posted
-  it (@username). Endpoints: `GET /api/groups/:id/meets`,
+  it (@username). Anyone signed in can RSVP to a meet — Going /
+  Maybe / Can't make it, one answer per person (tap your answer
+  again to clear it, tap another to switch). Each meet shows a
+  headcount ("5 going · 2 maybe · 1 can't make it") and who's going
+  (@usernames only); past meets don't accept new RSVPs, and RSVPs
+  are removed when their meet or group is deleted. Endpoints:
+  `GET /api/groups/:id/meets` (now includes each meet's RSVP
+  headcounts, going @usernames and your own answer),
   `POST /api/groups/:id/meets`,
   `PATCH /api/groups/:id/meets/:meetId`,
   `DELETE /api/groups/:id/meets/:meetId` (all signed in only;
@@ -632,8 +639,9 @@ vehicle, and it never scrapes a reg-check website.
   `GET /api/groups/:id` (signed in only — group members as @usernames and its members' shared builds only),
   `POST /api/groups/:id/join` and `POST /api/groups/:id/leave` (signed in only),
   `DELETE /api/groups/:id` (signed in only — group admin, i.e. the creator, only),
-  `GET /api/groups/:id/meets` (signed in only — that group's meet announcements, upcoming first then past),
+  `GET /api/groups/:id/meets` (signed in only — that group's meet announcements, upcoming first then past, each with its RSVP headcounts, going @usernames and your own answer),
   `POST /api/groups/:id/meets`, `PATCH /api/groups/:id/meets/:meetId`, `DELETE /api/groups/:id/meets/:meetId` (signed in only — group admin, i.e. the creator, only),
+  `POST /api/groups/:id/meets/:meetId/rsvp` and `DELETE /api/groups/:id/meets/:meetId/rsvp` (signed in only — set or clear your RSVP on a meet; past meets don't accept RSVPs),
   `GET /api/groups/:id/announcements` (signed in only — that group's general announcements, newest first),
   `POST /api/groups/:id/announcements`, `PATCH /api/groups/:id/announcements/:announcementId`, `DELETE /api/groups/:id/announcements/:announcementId` (signed in only — group admin, i.e. the creator, only),
   `GET/POST/DELETE /api/follows/:carId` (signed in only — follow status,

@@ -391,6 +391,10 @@ a.community-tab {
 }
 .meet-past { opacity:.62; }
 .meet-card .meta { overflow-wrap:anywhere; }
+/* Meet RSVPs: three tap targets that wrap on mobile; the answer
+   you picked is highlighted so you can see it at a glance. */
+.rsvp-row { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+.rsvp-btn.active { background:linear-gradient(90deg,#f59e0b,#ec4899); color:#1a1005; font-weight:700; border-color:transparent; }
 /* General announcements: long messages wrap (and keep the line
    breaks the admin typed) instead of overflowing on mobile. */
 .announcement-card .announcement-body { white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }

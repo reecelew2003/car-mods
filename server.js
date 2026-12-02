@@ -311,6 +311,15 @@ async function initDb() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_group_meets_group_id ON group_meets(group_id);
+    CREATE TABLE IF NOT EXISTS meet_rsvps (
+      id SERIAL PRIMARY KEY,
+      meet_id INTEGER NOT NULL REFERENCES group_meets(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK (status IN ('going', 'maybe', 'cant')),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (meet_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_meet_rsvps_meet_id ON meet_rsvps(meet_id);
     CREATE TABLE IF NOT EXISTS group_announcements (
       id SERIAL PRIMARY KEY,
       group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
@@ -1855,7 +1864,46 @@ function meetJson(row) {
     posted_by_username: row.posted_by_username || null,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    // RSVP summary (added by the meets list endpoint; the
+    // single-meet create/update responses leave the defaults):
+    // headcounts per status, the @usernames of everyone going,
+    // and the viewing user's own answer (or null).
+    rsvp_counts: row.rsvp_counts || { going: 0, maybe: 0, cant: 0 },
+    going_usernames: row.going_usernames || [],
+    my_rsvp: row.my_rsvp || null,
   };
+}
+// Meet RSVP status: 'going', 'maybe', or 'cant' ("can't make it").
+// Returns the cleaned value or undefined when invalid.
+function parseRsvpStatus(v) {
+  if (v === '' || v === null || v === undefined) return undefined;
+  const status = String(v).trim().toLowerCase();
+  if (status !== 'going' && status !== 'maybe' && status !== 'cant') return undefined;
+  return status;
+}
+// RSVP summary for one meet: headcounts per status, the
+// @usernames of everyone going (in the order they answered),
+// and the viewing user's own answer (or null). Only usernames
+// are returned — never emails or user ids.
+async function getMeetRsvpSummary(meetId, viewerUserId) {
+  const { rows: countRows } = await pool.query(
+    `SELECT status, COUNT(*)::int AS n FROM meet_rsvps
+     WHERE meet_id = $1 GROUP BY status`, [meetId]);
+  const counts = { going: 0, maybe: 0, cant: 0 };
+  for (const r of countRows) counts[r.status] = r.n;
+  const { rows: goingRows } = await pool.query(
+    `SELECT u.username FROM meet_rsvps mr JOIN users u ON u.id = mr.user_id
+     WHERE mr.meet_id = $1 AND mr.status = 'going'
+     ORDER BY mr.updated_at ASC, mr.id ASC`, [meetId]);
+  const goingUsernames = goingRows.map((r) => r.username).filter(Boolean);
+  let myRsvp = null;
+  if (viewerUserId) {
+    const { rows: mine } = await pool.query(
+      'SELECT status FROM meet_rsvps WHERE meet_id = $1 AND user_id = $2',
+      [meetId, viewerUserId]);
+    if (mine[0]) myRsvp = mine[0].status;
+  }
+  return { rsvp_counts: counts, going_usernames: goingUsernames, my_rsvp: myRsvp };
 }
 const meetCreateRate = new Map(); // userId -> [timestamps]
 function meetCreateAllowed(userId) {
@@ -2033,6 +2081,7 @@ app.delete('/api/groups/:id', dbRequired, requireAuth, asyncHandler(async (req, 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('DELETE FROM meet_rsvps WHERE meet_id IN (SELECT id FROM group_meets WHERE group_id = $1)', [groupId]);
     await client.query('DELETE FROM group_meets WHERE group_id = $1', [groupId]);
     await client.query('DELETE FROM group_announcements WHERE group_id = $1', [groupId]);
     await client.query('DELETE FROM group_members WHERE group_id = $1', [groupId]);
@@ -2061,7 +2110,13 @@ app.get('/api/groups/:id/meets', dbRequired, requireAuth, asyncHandler(async (re
               CASE WHEN gm.meet_at >= NOW() THEN gm.meet_at END ASC,
               gm.meet_at DESC, gm.id DESC`,
     [groupId]);
-  res.json(rows.map(meetJson));
+  // Attach each meet's RSVP summary (headcounts, who's going,
+  // and the viewing user's own answer).
+  const meets = [];
+  for (const row of rows) {
+    meets.push(meetJson({ ...row, ...(await getMeetRsvpSummary(row.id, req.user.id)) }));
+  }
+  res.json(meets);
 }));
 
 app.post('/api/groups/:id/meets', dbRequired, requireAuth, asyncHandler(async (req, res) => {
@@ -2127,6 +2182,47 @@ app.delete('/api/groups/:id/meets/:meetId', dbRequired, requireAuth, asyncHandle
     'DELETE FROM group_meets WHERE id = $1 AND group_id = $2', [meetId, groupId]);
   if (!rowCount) return res.status(404).json({ error: 'Meet not found.' });
   res.json({ deleted: true, id: meetId });
+}));
+
+// ---- Meet RSVPs (attendance answers, any signed-in user) ----
+// Anyone signed in who can view the group (member or not, same
+// as meet visibility) can answer Going / Maybe / Can't make it on
+// a meet. One answer per user per meet — posting again switches
+// it, and DELETE clears it. Past meets don't accept new RSVPs.
+// RSVPs are removed automatically when their meet (or group) is
+// deleted, via ON DELETE CASCADE on meet_id.
+app.post('/api/groups/:id/meets/:meetId/rsvp', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  const meetId = Number(req.params.meetId);
+  if (!groupId || !meetId) return res.status(404).json({ error: 'Meet not found.' });
+  if (!(await groupById(groupId))) return res.status(404).json({ error: 'Group not found.' });
+  const { rows: meetRows } = await pool.query(
+    'SELECT id, meet_at FROM group_meets WHERE id = $1 AND group_id = $2', [meetId, groupId]);
+  if (!meetRows[0]) return res.status(404).json({ error: 'Meet not found.' });
+  if (new Date(meetRows[0].meet_at).getTime() <= Date.now()) {
+    return res.status(400).json({ error: 'This meet has already happened — RSVPs are closed.' });
+  }
+  const status = parseRsvpStatus((req.body || {}).status);
+  if (status === undefined) return res.status(400).json({ error: 'Pick Going, Maybe or Can’t make it.' });
+  await pool.query(
+    `INSERT INTO meet_rsvps (meet_id, user_id, status) VALUES ($1, $2, $3)
+     ON CONFLICT (meet_id, user_id) DO UPDATE SET status = EXCLUDED.status, updated_at = NOW()`,
+    [meetId, req.user.id, status]);
+  res.json({ meet_id: meetId, ...(await getMeetRsvpSummary(meetId, req.user.id)) });
+}));
+
+app.delete('/api/groups/:id/meets/:meetId/rsvp', dbRequired, requireAuth, asyncHandler(async (req, res) => {
+  const groupId = Number(req.params.id);
+  const meetId = Number(req.params.meetId);
+  if (!groupId || !meetId) return res.status(404).json({ error: 'Meet not found.' });
+  if (!(await groupById(groupId))) return res.status(404).json({ error: 'Group not found.' });
+  const { rows: meetRows } = await pool.query(
+    'SELECT id FROM group_meets WHERE id = $1 AND group_id = $2', [meetId, groupId]);
+  if (!meetRows[0]) return res.status(404).json({ error: 'Meet not found.' });
+  const { rowCount } = await pool.query(
+    'DELETE FROM meet_rsvps WHERE meet_id = $1 AND user_id = $2', [meetId, req.user.id]);
+  if (!rowCount) return res.status(404).json({ error: 'You haven’t RSVP’d to this meet.' });
+  res.json({ meet_id: meetId, ...(await getMeetRsvpSummary(meetId, req.user.id)) });
 }));
 
 // ---- Group announcements (general announcements, admin only) ----
