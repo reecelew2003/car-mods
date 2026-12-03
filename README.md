@@ -688,8 +688,35 @@ Dec 2026):
 Any other SMTP provider works the same way — just set the same five
 variables to that provider's host, port, username, password and
 from-address. **Without SMTP set up** the forgot-password form says
-"Password reset emails aren't set up yet — ask the site admin" and
-no token is created; everything else in the app works as normal.
+which variables are missing (e.g. "SMTP_USER, SMTP_PASS are missing
+in Railway") and no token is created; everything else in the app
+works as normal. All four of `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`
+and `SMTP_FROM` are required — a half-filled set counts as not set
+up, because Brevo rejects the send anyway.
+
+**If the form shows "Load failed":** that is the browser saying the
+request never got an answer at all — not a wrong password or a
+missing account. The usual causes, in order:
+1. **Railway was redeploying** when you tapped the button (for
+   example right after adding the SMTP variables and hitting
+   Deploy) — the server was briefly down. Wait a minute and try
+   again.
+2. **The SMTP variables are wrong or incomplete** — the request
+   now fails fast (within ~10 seconds) with a specific message
+   instead: "The email login was rejected" means SMTP_USER /
+   SMTP_PASS are wrong (SMTP_USER must be the `xxx@smtp-brevo.com`
+   login, not your Brevo account email); "Brevo rejected the
+   sender address" means SMTP_FROM is not a sender verified in
+   Brevo (Settings → Senders & IPs); "Could not reach the email
+   server" means SMTP_HOST / SMTP_PORT are wrong. Check the
+   variables in the car-mods service → Variables, then Deploy.
+   The underlying SMTP error is also logged server-side, so it
+   shows in Railway → Deployments → Logs.
+3. **Your connection dropped** — check your connection and retry.
+
+The forgot-password request itself times out after 30 seconds in
+the app, so a bad SMTP setup can no longer leave it hanging until
+the browser gives up.
 
 ## Features
 

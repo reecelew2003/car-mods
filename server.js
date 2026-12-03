@@ -154,7 +154,18 @@ const SMTP_USER = (process.env.SMTP_USER || '').trim();
 const SMTP_PASS = process.env.SMTP_PASS || '';
 const SMTP_FROM = (process.env.SMTP_FROM || '').trim();
 const SMTP_SECURE = String(process.env.SMTP_SECURE || '').toLowerCase() === 'true';
-const mailConfigured = !!SMTP_HOST;
+// All four are needed for a send to work: Brevo rejects mail when the
+// login is wrong, and rejects the message when the sender is not a
+// verified Brevo sender, so a half-filled config is treated as not
+// set up at all — the forgot form then says which variables are
+// missing instead of failing later with a bare "Load failed".
+const SMTP_MISSING = [
+  ['SMTP_HOST', SMTP_HOST],
+  ['SMTP_USER', SMTP_USER],
+  ['SMTP_PASS', SMTP_PASS],
+  ['SMTP_FROM', SMTP_FROM],
+].filter(([, v]) => !v).map(([name]) => name);
+const mailConfigured = SMTP_MISSING.length === 0;
 let mailTransporter = null;
 function getMailTransporter() {
   if (!mailConfigured) return null;
@@ -163,13 +174,20 @@ function getMailTransporter() {
       host: SMTP_HOST,
       port: SMTP_PORT,
       secure: SMTP_SECURE || SMTP_PORT === 465,
-      auth: SMTP_USER && SMTP_PASS ? { user: SMTP_USER, pass: SMTP_PASS } : undefined,
+      auth: { user: SMTP_USER, pass: SMTP_PASS },
+      // Without these, a wrong host/port or a Brevo outage can leave
+      // the forgot-password request hanging until the browser gives
+      // up — on iOS Safari that surfaces as a bare "Load failed"
+      // with no clue what went wrong. Fail fast instead.
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 20000,
     });
   }
   return mailTransporter;
 }
 if (!mailConfigured) {
-  console.warn('WARNING: SMTP_HOST is not set — password reset emails are not configured. Set SMTP_* in Railway to enable "Forgot password?" (see README.md).');
+  console.warn(`WARNING: Password reset emails are not configured — missing: ${SMTP_MISSING.join(', ')}. Set SMTP_* in Railway to enable "Forgot password?" (see README.md "Password reset").`);
 }
 
 // Photo uploads are base64 JSON and can be larger than the normal
@@ -1757,6 +1775,28 @@ function resetRequestAllowed(key) {
 }
 const RESET_SENT_MESSAGE = 'If an account exists for that email, a password reset link has been sent. The link expires in 1 hour.';
 
+// Turns a nodemailer send failure into a message the site admin can
+// act on, without leaking credentials, tokens or SMTP internals.
+// The underlying error (code + message, which never contains the
+// password) is logged server-side for Railway logs. These messages
+// only ever reach someone resetting a password on their own account
+// — a non-existent email returns before any send is attempted.
+function classifySmtpError(e) {
+  const code = String(e.code || '');
+  const responseCode = Number(e.responseCode || 0);
+  const msg = String(e.message || '').toLowerCase();
+  if (code === 'EAUTH' || responseCode === 535 || msg.includes('invalid login') || msg.includes('authentication failed') || msg.includes('535')) {
+    return 'The email login was rejected — check SMTP_USER and SMTP_PASS in Railway (SMTP_USER must be the xxx@smtp-brevo.com login from Brevo, not your Brevo account email) and redeploy.';
+  }
+  if (responseCode === 550 || responseCode === 553 || msg.includes('sender') || msg.includes('not verified') || msg.includes('unverified') || msg.includes('unauthorized sender') || msg.includes('unauthorised sender')) {
+    return 'Brevo rejected the sender address — check SMTP_FROM is a sender address verified in Brevo (Settings → Senders & IPs) and redeploy.';
+  }
+  if (code === 'ECONNECTION' || code === 'ETIMEDOUT' || code === 'ENOTFOUND' || code === 'ECONNREFUSED' || code === 'ESOCKET' || msg.includes('timed out') || msg.includes('connection') || msg.includes('getaddrinfo') || msg.includes('econnrefused')) {
+    return 'Could not reach the email server — check SMTP_HOST and SMTP_PORT in Railway and redeploy.';
+  }
+  return 'The reset email couldn’t be sent just now — check the SMTP settings in Railway and the server logs, then try again.';
+}
+
 app.post('/api/auth/forgot-password', dbRequired, asyncHandler(async (req, res) => {
   const { email } = req.body || {};
   if (!email || !EMAIL_RE.test(String(email).trim())) {
@@ -1770,7 +1810,7 @@ app.post('/api/auth/forgot-password', dbRequired, asyncHandler(async (req, res) 
     return res.status(429).json({ error: 'Too many reset requests — try again in an hour.' });
   }
   if (!mailConfigured) {
-    return res.status(503).json({ error: 'Password reset emails aren’t set up yet — ask the site admin to set up email sending (see README “Password reset”).' });
+    return res.status(503).json({ error: `Password reset emails aren’t set up yet — ${SMTP_MISSING.join(', ')} ${SMTP_MISSING.length > 1 ? 'are' : 'is'} missing in Railway. Add ${SMTP_MISSING.length > 1 ? 'them' : 'it'} in the car-mods service → Variables and redeploy (see README “Password reset”).` });
   }
   const { rows } = await pool.query('SELECT id, email FROM users WHERE email = $1', [cleanEmail]);
   const user = rows[0];
@@ -1788,7 +1828,7 @@ app.post('/api/auth/forgot-password', dbRequired, asyncHandler(async (req, res) 
   const resetUrl = `${baseUrl}/reset-password?token=${token}`;
   try {
     await getMailTransporter().sendMail({
-      from: SMTP_FROM || SMTP_USER,
+      from: SMTP_FROM,
       to: user.email,
       subject: 'Reset your Car Mods password',
       text: `You asked to reset your Car Mods password.\n\nReset it here (the link works once and expires in 1 hour):\n${resetUrl}\n\nIf you didn't ask for this, you can ignore this email — your password won't change.`,
@@ -1796,10 +1836,12 @@ app.post('/api/auth/forgot-password', dbRequired, asyncHandler(async (req, res) 
     });
   } catch (e) {
     // The email did not go out: drop the token so a link nobody
-    // received can never be used, and say so honestly.
+    // received can never be used, and say so honestly. Log the
+    // underlying SMTP error (code + message only — never credentials
+    // or the token) so the failure can be diagnosed in Railway logs.
     await pool.query('DELETE FROM password_resets WHERE user_id = $1 AND token_hash = $2', [user.id, sha256(token)]);
-    console.error('Password reset email failed:', e.message);
-    return res.status(503).json({ error: 'The reset email couldn’t be sent just now — try again in a bit.' });
+    console.error('Password reset email failed:', e.code || '', e.responseCode || '', e.message);
+    return res.status(503).json({ error: classifySmtpError(e) });
   }
   res.json({ ok: true, message: RESET_SENT_MESSAGE });
 }));

@@ -618,12 +618,32 @@ let authMode = 'login'; // 'login' | 'signup'
 const gbp = (pence) => pence == null ? '—' : '£' + (pence / 100).toFixed(2).replace(/\.00$/, '');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-async function api(path, method, body) {
-  const res = await fetch(path, {
-    method: method || 'GET',
-    headers: { 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+// timeoutMs (optional): aborts a request that hangs — used for the
+// forgot-password call, where a bad SMTP setup used to leave the
+// request hanging until iOS Safari gave up with a bare "Load failed".
+// A fetch() that never reaches the server (server down, redeploying,
+// connection dropped) rejects with Safari's "Load failed" TypeError;
+// show a helpful message instead of that raw browser text. A server
+// error (non-OK status) still surfaces the server's own message.
+async function api(path, method, body, timeoutMs) {
+  const controller = timeoutMs ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let res;
+  try {
+    res = await fetch(path, {
+      method: method || 'GET',
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller ? controller.signal : undefined,
+    });
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      throw new Error('The request timed out — the server may have been restarting or busy. Wait a moment and try again. (If this was a password reset, check your inbox before asking again — the email may still have gone out.)');
+    }
+    throw new Error('Could not reach the server — check your connection and try again. If the site was just redeployed, wait a moment and try again.');
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || ('Request failed: ' + res.status));
   return data;
@@ -990,7 +1010,9 @@ $('#forgot-form').addEventListener('submit', async (e) => {
   errEl.classList.add('hidden');
   msgEl.classList.add('hidden');
   try {
-    const data = await api('/api/auth/forgot-password', 'POST', { email: f.get('email') });
+    // 30s cap: a bad SMTP setup must not leave this request hanging
+    // until the browser gives up with a bare "Load failed".
+    const data = await api('/api/auth/forgot-password', 'POST', { email: f.get('email') }, 30000);
     msgEl.textContent = data.message || 'If an account exists for that email, a password reset link has been sent.';
     msgEl.classList.remove('hidden');
     e.target.reset();
