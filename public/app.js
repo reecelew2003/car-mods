@@ -646,6 +646,8 @@ function showAuth() {
   $('#map-view').classList.add('hidden');
   $('#gallery-view').classList.add('hidden');
   $('#feed-view').classList.add('hidden');
+  $('#forgot-view').classList.add('hidden');
+  $('#reset-view').classList.add('hidden');
   $('#user-bar').classList.add('hidden');
   closeUserMenu();
   closeCommunityMenu();
@@ -674,6 +676,9 @@ function setAuthMode(mode) {
     if (mode !== 'signup') usernameInput.value = '';
   }
   if (usernameHint) usernameHint.classList.toggle('hidden', mode !== 'signup');
+  // "Forgot password?" only makes sense on the log-in form.
+  const forgotRow = $('#forgot-row');
+  if (forgotRow) forgotRow.classList.toggle('hidden', mode !== 'login');
   $('#auth-error').classList.add('hidden');
 }
 function showApp(user) {
@@ -686,6 +691,8 @@ function showApp(user) {
   $('#map-view').classList.add('hidden');
   $('#gallery-view').classList.add('hidden');
   $('#feed-view').classList.add('hidden');
+  $('#forgot-view').classList.add('hidden');
+  $('#reset-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   $('#user-bar').classList.remove('hidden');
   setUserIdentity(user);
@@ -908,6 +915,114 @@ $('#auth-toggle').onclick = (e) => {
   e.preventDefault();
   setAuthMode(authMode === 'signup' ? 'login' : 'signup');
 };
+
+// ---- Forgot password / password reset -----------------------------------
+// "Forgot password?" opens the forgot form from the log-in page. The
+// server's reply is the same whether the email exists or not, so the
+// message shown here never reveals whether an account exists.
+// The reset page (/reset-password?token=...) is opened from the link
+// in the email: its token is checked first (GET), and the form only
+// shows when the link is still valid. A successful reset signs the
+// user out everywhere, so they log in again with the new password.
+function showForgotView() {
+  $('#auth-view').classList.add('hidden');
+  $('#reset-view').classList.add('hidden');
+  $('#forgot-view').classList.remove('hidden');
+  $('#forgot-error').classList.add('hidden');
+  $('#forgot-message').classList.add('hidden');
+  const input = document.querySelector('#forgot-form input[name="email"]');
+  if (input) input.focus();
+}
+function showResetView(token) {
+  currentUser = null;
+  $('#app-view').classList.add('hidden');
+  $('#share-view').classList.add('hidden');
+  $('#admin-view').classList.add('hidden');
+  $('#profile-view').classList.add('hidden');
+  $('#groups-view').classList.add('hidden');
+  $('#map-view').classList.add('hidden');
+  $('#gallery-view').classList.add('hidden');
+  $('#feed-view').classList.add('hidden');
+  $('#auth-view').classList.add('hidden');
+  $('#forgot-view').classList.add('hidden');
+  $('#user-bar').classList.add('hidden');
+  closeUserMenu();
+  closeCommunityMenu();
+  closeFeedback();
+  $('#reset-view').classList.remove('hidden');
+  const form = $('#reset-form');
+  const errEl = $('#reset-error');
+  const msgEl = $('#reset-message');
+  errEl.classList.add('hidden');
+  msgEl.classList.add('hidden');
+  if (!token) {
+    form.classList.add('hidden');
+    errEl.textContent = 'This reset link is missing its token. Ask for a new one from “Forgot password?” on the log-in page.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  form.classList.remove('hidden');
+  // Check the link is still usable before the user types a password.
+  api('/api/auth/reset-password?token=' + encodeURIComponent(token))
+    .then(() => {
+      const input = document.querySelector('#reset-form input[name="password"]');
+      if (input) input.focus();
+    })
+    .catch((err) => {
+      form.classList.add('hidden');
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    });
+}
+$('#forgot-link').onclick = (e) => {
+  e.preventDefault();
+  showForgotView();
+};
+$('#forgot-back').onclick = (e) => {
+  e.preventDefault();
+  showAuth();
+};
+$('#forgot-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const errEl = $('#forgot-error');
+  const msgEl = $('#forgot-message');
+  errEl.classList.add('hidden');
+  msgEl.classList.add('hidden');
+  try {
+    const data = await api('/api/auth/forgot-password', 'POST', { email: f.get('email') });
+    msgEl.textContent = data.message || 'If an account exists for that email, a password reset link has been sent.';
+    msgEl.classList.remove('hidden');
+    e.target.reset();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  }
+});
+$('#reset-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const errEl = $('#reset-error');
+  const msgEl = $('#reset-message');
+  errEl.classList.add('hidden');
+  msgEl.classList.add('hidden');
+  const password = String(f.get('password') || '');
+  if (password !== String(f.get('confirm_password') || '')) {
+    errEl.textContent = 'The two passwords don’t match.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  const token = new URLSearchParams(location.search).get('token') || '';
+  try {
+    const data = await api('/api/auth/reset-password', 'POST', { token, password, confirm_password: f.get('confirm_password') });
+    e.target.classList.add('hidden');
+    msgEl.textContent = data.message || 'Your password has been reset. You can log in with your new password now.';
+    msgEl.classList.remove('hidden');
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  }
+});
 $('#auth-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
@@ -4064,6 +4179,10 @@ $('#finder-by-part').onclick = () => {
 
 // ---- Boot -----------------------------------------------------------------
 (async function boot() {
+  if (location.pathname === '/reset-password') {
+    showResetView(new URLSearchParams(location.search).get('token') || '');
+    return;
+  }
   const shareMatch = location.pathname.match(/^\/share\/([A-Za-z0-9]+)$/);
   if (shareMatch) { loadShare(shareMatch[1]); return; }
   if (location.pathname === '/admin') {

@@ -2,9 +2,10 @@
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "express": "^4.19.2",
+    "nodemailer": "^6.10.1",
     "pg": "^8.12.0"
   },
-  "description": "Car Mods \u2014 a web app for tracking car modifications for any car. Sign in with email + password; each user sees only their own garage, and can share a single car read-only via an unguessable link. Data is stored in Postgres.",
+  "description": "Car Mods — a web app for tracking car modifications for any car. Sign in with email + password; each user sees only their own garage, and can share a single car read-only via an unguessable link. Data is stored in Postgres.",
   "engines": {
     "node": ">=18"
   },

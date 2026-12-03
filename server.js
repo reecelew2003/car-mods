@@ -3,7 +3,12 @@
 //
 // Auth: email + password sign-up / log-in. Passwords are hashed with
 // bcryptjs; sessions are random tokens stored hashed in the database and
-// sent as an httpOnly cookie. Every car, part and plan belongs to a user
+// sent as an httpOnly cookie. A forgotten password can be reset via
+// "Forgot password?" (POST /api/auth/forgot-password emails a
+// single-use link, 1 hour; POST /api/auth/reset-password sets the new
+// password and signs the user out everywhere) — that needs SMTP_*
+// set (see README "Password reset"); without it the form says so and
+// nothing breaks. Every car, part and plan belongs to a user
 // (cars.user_id); a signed-in user sees ONLY their own garage.
 // Unauthenticated visitors see nothing except the login / sign-up page.
 //
@@ -118,6 +123,7 @@ const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
+const nodemailer = require('nodemailer');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -134,6 +140,37 @@ if (!process.env.SESSION_SECRET) {
 // The first user to sign up is always admin; if ADMIN_EMAIL is set, the
 // user with that email is admin too, even if they signed up later.
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+
+// ---- Outgoing email (password reset) -------------------------------------
+// SMTP is configured ONLY by environment variables — no credentials
+// are ever hard-coded here (see README "Password reset" for the free
+// Brevo setup). If SMTP_HOST is not set, mail is simply not
+// configured: the forgot-password form says so and nothing breaks.
+// SMTP_SECURE=true means implicit TLS (port 465); the default is
+// STARTTLS on port 587.
+const SMTP_HOST = (process.env.SMTP_HOST || '').trim();
+const SMTP_PORT = parseInt(process.env.SMTP_PORT || '587', 10) || 587;
+const SMTP_USER = (process.env.SMTP_USER || '').trim();
+const SMTP_PASS = process.env.SMTP_PASS || '';
+const SMTP_FROM = (process.env.SMTP_FROM || '').trim();
+const SMTP_SECURE = String(process.env.SMTP_SECURE || '').toLowerCase() === 'true';
+const mailConfigured = !!SMTP_HOST;
+let mailTransporter = null;
+function getMailTransporter() {
+  if (!mailConfigured) return null;
+  if (!mailTransporter) {
+    mailTransporter = nodemailer.createTransport({
+      host: SMTP_HOST,
+      port: SMTP_PORT,
+      secure: SMTP_SECURE || SMTP_PORT === 465,
+      auth: SMTP_USER && SMTP_PASS ? { user: SMTP_USER, pass: SMTP_PASS } : undefined,
+    });
+  }
+  return mailTransporter;
+}
+if (!mailConfigured) {
+  console.warn('WARNING: SMTP_HOST is not set — password reset emails are not configured. Set SMTP_* in Railway to enable "Forgot password?" (see README.md).');
+}
 
 // Photo uploads are base64 JSON and can be larger than the normal
 // 256kb API limit — this route-specific parser (registered first)
@@ -231,6 +268,22 @@ async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       expires_at TIMESTAMPTZ NOT NULL
     );
+    -- Password reset tokens: only the sha256 of the token is ever
+    -- stored, so a stolen database cannot be used to reset a
+    -- password. One row per request; a token is single-use
+    -- (used_at is set when it is redeemed) and expires after
+    -- 1 hour. Requesting a new reset deletes any earlier unused
+    -- tokens for that user, so only the newest link ever works.
+    CREATE TABLE IF NOT EXISTS password_resets (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      used_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_password_resets_token_hash ON password_resets(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_password_resets_user_id ON password_resets(user_id);
     CREATE TABLE IF NOT EXISTS feedback (
       id SERIAL PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1666,6 +1719,134 @@ app.post('/api/auth/logout', dbRequired, asyncHandler(async (req, res) => {
   if (parsed) await pool.query('DELETE FROM sessions WHERE id = $1', [parsed.sessionId]);
   clearSessionCookie(res);
   res.json({ ok: true });
+}));
+
+// ---- Forgot password / password reset -----------------------------------
+// A forgotten password used to need deleting the user row in
+// Postgres. Now: "Forgot password?" asks for the account email and
+// emails a one-time reset link (/reset-password?token=...).
+//
+// Security, by design:
+// - The request response NEVER says whether the email exists —
+//   existing and non-existing emails get the same success message,
+//   and no token is ever returned in an API response or logged.
+// - Tokens are 32 random bytes, stored only as a sha256 hash,
+//   single-use (used_at is set on redeem) and expire after 1 hour.
+//   Asking again deletes earlier unused tokens, so only the newest
+//   link works.
+// - Reset requests are rate-limited: 5 per hour per email and 5 per
+//   hour per IP. A limited request gets a 429, never a hint about
+//   whether the account exists.
+// - Redeeming a token re-hashes the new password with bcrypt and
+//   deletes ALL of the user's sessions, so they are signed out
+//   everywhere (including any device that may not be theirs).
+// - If SMTP is not configured, the request fails with a clear 503
+//   ("Password reset emails aren't set up yet") and no token is
+//   created — the reset link is never shown in the app, so a token
+//   cannot leak through the UI.
+const RESET_TOKEN_TTL_MINUTES = 60;
+const RESET_REQUESTS_PER_HOUR = 5;
+const resetRequestRate = new Map(); // key -> [timestamps]
+function resetRequestAllowed(key) {
+  const now = Date.now();
+  const recent = (resetRequestRate.get(key) || []).filter((t) => now - t < 3600 * 1000);
+  if (recent.length >= RESET_REQUESTS_PER_HOUR) return false;
+  recent.push(now);
+  resetRequestRate.set(key, recent);
+  return true;
+}
+const RESET_SENT_MESSAGE = 'If an account exists for that email, a password reset link has been sent. The link expires in 1 hour.';
+
+app.post('/api/auth/forgot-password', dbRequired, asyncHandler(async (req, res) => {
+  const { email } = req.body || {};
+  if (!email || !EMAIL_RE.test(String(email).trim())) {
+    return res.status(400).json({ error: 'Enter a valid email address.' });
+  }
+  const cleanEmail = String(email).trim().toLowerCase();
+  // Rate-limit before looking the user up, so the limit applies
+  // identically whether the email exists or not.
+  const ip = req.ip || 'unknown';
+  if (!resetRequestAllowed('email:' + cleanEmail) || !resetRequestAllowed('ip:' + ip)) {
+    return res.status(429).json({ error: 'Too many reset requests — try again in an hour.' });
+  }
+  if (!mailConfigured) {
+    return res.status(503).json({ error: 'Password reset emails aren’t set up yet — ask the site admin to set up email sending (see README “Password reset”).' });
+  }
+  const { rows } = await pool.query('SELECT id, email FROM users WHERE email = $1', [cleanEmail]);
+  const user = rows[0];
+  // Same response either way — never reveal whether the account exists.
+  if (!user) return res.json({ ok: true, message: RESET_SENT_MESSAGE });
+  // Only the newest link works: drop any earlier unused tokens.
+  await pool.query('DELETE FROM password_resets WHERE user_id = $1 AND used_at IS NULL', [user.id]);
+  const token = crypto.randomBytes(32).toString('hex');
+  await pool.query(
+    `INSERT INTO password_resets (user_id, token_hash, expires_at)
+     VALUES ($1, $2, NOW() + ($3 || ' minutes')::interval)`,
+    [user.id, sha256(token), String(RESET_TOKEN_TTL_MINUTES)]
+  );
+  const baseUrl = `${req.protocol}://${req.get('host')}`;
+  const resetUrl = `${baseUrl}/reset-password?token=${token}`;
+  try {
+    await getMailTransporter().sendMail({
+      from: SMTP_FROM || SMTP_USER,
+      to: user.email,
+      subject: 'Reset your Car Mods password',
+      text: `You asked to reset your Car Mods password.\n\nReset it here (the link works once and expires in 1 hour):\n${resetUrl}\n\nIf you didn't ask for this, you can ignore this email — your password won't change.`,
+      html: `<p>You asked to reset your Car Mods password.</p><p><a href="${resetUrl}">Reset your password</a> — the link works once and expires in 1 hour.</p><p>If you didn't ask for this, you can ignore this email — your password won't change.</p>`,
+    });
+  } catch (e) {
+    // The email did not go out: drop the token so a link nobody
+    // received can never be used, and say so honestly.
+    await pool.query('DELETE FROM password_resets WHERE user_id = $1 AND token_hash = $2', [user.id, sha256(token)]);
+    console.error('Password reset email failed:', e.message);
+    return res.status(503).json({ error: 'The reset email couldn’t be sent just now — try again in a bit.' });
+  }
+  res.json({ ok: true, message: RESET_SENT_MESSAGE });
+}));
+
+// Checks a reset token without consuming it, so the reset page can
+// say "this link is invalid or has expired" before the user types a
+// new password. Returns only whether it is usable — never the user.
+app.get('/api/auth/reset-password', dbRequired, asyncHandler(async (req, res) => {
+  const token = String(req.query.token || '');
+  if (!/^[0-9a-f]{64}$/.test(token)) return res.status(400).json({ error: 'This reset link is invalid or has expired. Ask for a new one from “Forgot password?”.' });
+  const { rows } = await pool.query(
+    `SELECT id FROM password_resets
+     WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()`,
+    [sha256(token)]
+  );
+  if (!rows[0]) return res.status(400).json({ error: 'This reset link is invalid or has expired. Ask for a new one from “Forgot password?”.' });
+  res.json({ ok: true, valid: true });
+}));
+
+app.post('/api/auth/reset-password', dbRequired, asyncHandler(async (req, res) => {
+  const { token, password, confirm_password } = req.body || {};
+  if (!token || !/^[0-9a-f]{64}$/.test(String(token))) {
+    return res.status(400).json({ error: 'This reset link is invalid or has expired. Ask for a new one from “Forgot password?”.' });
+  }
+  if (!password || String(password).length < 8) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  }
+  if (confirm_password !== undefined && String(confirm_password) !== String(password)) {
+    return res.status(400).json({ error: 'The two passwords don’t match.' });
+  }
+  const { rows } = await pool.query(
+    `SELECT id, user_id FROM password_resets
+     WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()`,
+    [sha256(String(token))]
+  );
+  const reset = rows[0];
+  if (!reset) {
+    return res.status(400).json({ error: 'This reset link is invalid or has expired. Ask for a new one from “Forgot password?”.' });
+  }
+  const hash = await bcrypt.hash(String(password), 10);
+  // Consume the token and set the new password in one go, then sign
+  // the user out everywhere by deleting all of their sessions.
+  await pool.query('UPDATE password_resets SET used_at = NOW() WHERE id = $1', [reset.id]);
+  await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, reset.user_id]);
+  await pool.query('DELETE FROM sessions WHERE user_id = $1', [reset.user_id]);
+  await pool.query('DELETE FROM password_resets WHERE user_id = $1 AND used_at IS NULL', [reset.user_id]);
+  res.json({ ok: true, message: 'Your password has been reset. You can log in with your new password now.' });
 }));
 
 app.get('/api/auth/me', dbRequired, (req, res) => {

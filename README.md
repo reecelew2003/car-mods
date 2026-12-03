@@ -22,6 +22,18 @@ Car Mods app, rebuilt as standalone deployable code.
   before this option existed keep working until their stored expiry.
   New accounts stay logged in for 30 days when they sign up; the
   checkbox only appears on log-in.
+- **Forgot password?** The log-in page has a **Forgot password?** link.
+  Enter the account email and, if an account exists for it, the app
+  emails a reset link (`/reset-password?token=...`). The link works
+  once and expires after 1 hour; using it sets a new password (at
+  least 8 characters, same rule as sign-up) and signs the user out
+  everywhere. The reply is the same whether the email exists or not,
+  so the form never reveals which accounts exist, and the reset link
+  is never shown in the app — only in the email. Reset requests are
+  limited to 5 per hour per email / per IP. This needs email sending
+  set up — see "Password reset" below. Until SMTP is configured, the
+  form says so plainly ("Password reset emails aren't set up yet")
+  and the rest of the app works exactly as before.
 - **Sharing one car.** On a car, use **Share car** to turn sharing on.
   That generates an unguessable link (`/share/<token>`) — anyone with
   the link can **view** that one car, its parts and plans, read-only,
@@ -637,8 +649,51 @@ vehicle, and it never scrapes a reg-check website. **Without MOT
 credentials:** the lookup still works from DVLA alone and just leaves
 the model for you to pick, saying the MOT credentials aren't set.
 
+## Password reset
+
+"Forgot password?" on the log-in page emails a one-time reset link.
+The link (`/reset-password?token=...`) works once and expires after
+1 hour. Using it sets a new password (at least 8 characters) and
+signs the user out everywhere — all of their sessions are deleted,
+so any other device is logged out too. The request form never says
+whether the email exists, the token is stored only as a hash, and
+the reset link is never shown in the app — only in the email.
+Reset requests are limited to 5 per hour per email / per IP.
+
+**This needs email sending set up.** The app sends mail via SMTP
+(nodemailer), configured only by environment variables — no
+credentials are in the code. Recommended free option: **Brevo**
+(free plan: 300 emails a day, no credit card needed — verified
+Dec 2026):
+
+1. Create a free account at https://www.brevo.com/ and, in Brevo,
+   go to **Settings → SMTP & API → SMTP** and generate an SMTP key.
+   Also add a verified sender address (Settings → Senders & IPs) —
+   Brevo only sends from addresses you have verified.
+2. In Railway, in the car-mods service → Variables, add:
+   - Name: `SMTP_HOST` — Value: `smtp-relay.brevo.com`
+   - Name: `SMTP_PORT` — Value: `587`
+   - Name: `SMTP_USER` — Value: your Brevo SMTP login (shown on that
+     same Brevo page, in the form `xxx@smtp-brevo.com`)
+   - Name: `SMTP_PASS` — Value: the SMTP key you generated (not your
+     Brevo API key and not your Brevo account password)
+   - Name: `SMTP_FROM` — Value: your verified sender address, e.g.
+     `noreply@yourdomain.com` (or any verified sender)
+   Then **Deploy** / redeploy the service. (`SMTP_SECURE` is only
+   needed if you use port 465 — set it to `true` then; port 587
+   uses STARTTLS by default.)
+3. Test it: log out, tap **Forgot password?**, enter your email, and
+   check your inbox (and spam) for "Reset your Car Mods password".
+
+Any other SMTP provider works the same way — just set the same five
+variables to that provider's host, port, username, password and
+from-address. **Without SMTP set up** the forgot-password form says
+"Password reset emails aren't set up yet — ask the site admin" and
+no token is created; everything else in the app works as normal.
+
 ## Features
 
+- **Forgot password / password reset:** "Forgot password?" on the log-in page emails a one-time link (1 hour, single-use); using it sets a new password and signs the user out everywhere. Needs SMTP set up — free via Brevo (300 emails/day) — see "Password reset" above. Until then the form says so plainly and nothing else changes.
 - **Usernames and following:** pick a public @username when you sign up (3–20 characters, letters/numbers/underscores, unique, **permanent once set — it can never be changed or removed**); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
 - **Photos:** add photos to a build (up to 10 per car, 5 MB each, JPEG/PNG/WebP, stored in Postgres so they survive redeploys), with captions, a gallery with a lightbox, and the first photo as the car's cover image. Photos of shared builds are visible on the share link; private cars' photos are never exposed — see "Photos" above.
 - **Photo map:** photographers post photos pinned where they were taken on a separate **Photo map** page (`/map`, linked from the **Community** dropdown) — tap the map to drop a pin, with a photo, optional caption and optional link to one of your own cars. Pins are public to all signed-in users, show the photographer's @username only, and only the poster (or a site admin) can delete one — see "Photo map" above.
@@ -731,7 +786,7 @@ the model for you to pick, saying the MOT credentials aren't set.
 
 - Node.js 18+ + Express — serves the single-page frontend (plain
   HTML/CSS/JS in `public/`, no build step) and a REST API.
-- Postgres via `DATABASE_URL` — tables (`users`, `sessions`, `cars`,
+- Postgres via `DATABASE_URL` — tables (`users`, `sessions`, `password_resets`, `cars`,
   `parts`, `plans`, `maintenance`, `reminders`, `visits`, `feedback`, `follows`, `car_photos`) are created on startup if they do not
   exist. Upgrading from v1: the startup migration adds `user_id`,
   `share_token` and `shared` to `cars`. Cars created under v1 have no
@@ -750,6 +805,12 @@ the model for you to pick, saying the MOT credentials aren't set.
   there is no admin route that can change one.
 - API: `POST /api/auth/signup`, `POST /api/auth/login`,
   `POST /api/auth/logout`, `GET /api/auth/me`,
+  `POST /api/auth/forgot-password` (emails a one-time reset link;
+  same reply whether the email exists or not),
+  `GET /api/auth/reset-password?token=...` (checks a reset link is
+  still usable, without consuming it),
+  `POST /api/auth/reset-password` (sets the new password, consumes
+  the token and deletes all of the user's sessions),
   `PATCH /api/auth/profile` (signed in only — set username once; permanent, cannot be changed or removed afterwards),
   `GET /api/users/search?q=<username>` (signed in only — find users by username, max 10 results),
   `GET /api/users/:username` (signed in only — that user's public profile: @username and shared builds only),
@@ -877,6 +938,11 @@ You need a Railway account and a GitHub account.
      Only needed for the model in "Look up by registration"; without
      them the lookup still works from DVLA alone and leaves the model
      for you to pick. See "Registration lookup" above.
+   - (Optional) Name: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
+     `SMTP_PASS`, `SMTP_FROM` — Value: your SMTP provider's settings.
+     Only needed for "Forgot password?" emails; without them the form
+     says email sending isn't set up yet and everything else works.
+     Free via Brevo — see "Password reset" above.
    
    `PORT` is set automatically by Railway; do not set it yourself.
 5. **Open the app.** Railway gives the service a domain under
@@ -896,11 +962,10 @@ You need a Railway account and a GitHub account.
 
 ## Limitations
 
-- **Email + password only.** No password reset, no email verification,
-  no social log-in, no two-factor auth. If someone forgets their
-  password, there is currently no way to recover the account from the
-  app — the owner would need to delete the user row in Postgres (or
-  you add a reset flow later).
+- **Email + password only.** No email verification, no social log-in,
+  no two-factor auth. Passwords can be reset from the app (see
+  "Password reset" below) once email sending is set up; until then,
+  a forgotten password still needs the user row deleted in Postgres.
 - **Anyone can sign up.** There is no invite list or admin approval —
   anyone with the URL can create an account and get their own private
   garage. That is fine for a small shared app, but it is not a closed

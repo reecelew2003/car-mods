@@ -105,6 +105,34 @@
     </form>
     <p id="auth-error" class="error hidden"></p>
     <p class="muted"><a href="#" id="auth-toggle">No account yet? Create one</a></p>
+    <p class="muted" id="forgot-row"><a href="#" id="forgot-link">Forgot password?</a></p>
+  </section>
+
+  <!-- Forgot password (shown from the log-in page) -->
+  <section id="forgot-view" class="card hidden">
+    <h2>Forgot password?</h2>
+    <p class="muted">Enter the email you signed up with. If an account exists for it, we’ll email you a reset link — it works once and expires in 1 hour.</p>
+    <form id="forgot-form" class="form-grid">
+      <input name="email" type="email" placeholder="Email" required autocomplete="email" class="span2">
+      <button class="btn primary span2" type="submit" id="forgot-submit">Email me a reset link</button>
+    </form>
+    <p id="forgot-error" class="error hidden"></p>
+    <p id="forgot-message" class="success hidden"></p>
+    <p class="muted"><a href="#" id="forgot-back">← Back to log in</a></p>
+  </section>
+
+  <!-- Reset password (opened from the link in the reset email) -->
+  <section id="reset-view" class="card hidden">
+    <h2>Choose a new password</h2>
+    <p class="muted">Pick a new password for your account — at least 8 characters. Your old password stops working straight away, and you’ll be signed out everywhere.</p>
+    <form id="reset-form" class="form-grid">
+      <input name="password" type="password" placeholder="New password (at least 8 characters)" required autocomplete="new-password" minlength="8">
+      <input name="confirm_password" type="password" placeholder="Repeat the new password" required autocomplete="new-password" minlength="8">
+      <button class="btn primary span2" type="submit" id="reset-submit">Reset my password</button>
+    </form>
+    <p id="reset-error" class="error hidden"></p>
+    <p id="reset-message" class="success hidden"></p>
+    <p class="muted"><a href="/" id="reset-login-link">← Back to log in</a></p>
   </section>
 
   <!-- Read-only shared car (shown when opening a /share/<token> link) -->
