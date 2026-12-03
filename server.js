@@ -6,9 +6,11 @@
 // sent as an httpOnly cookie. A forgotten password can be reset via
 // "Forgot password?" (POST /api/auth/forgot-password emails a
 // single-use link, 1 hour; POST /api/auth/reset-password sets the new
-// password and signs the user out everywhere) — that needs SMTP_*
-// set (see README "Password reset"); without it the form says so and
-// nothing breaks. Every car, part and plan belongs to a user
+// password and signs the user out everywhere) — that needs email
+// sending set (see README "Password reset"): the Brevo HTTPS API
+// (BREVO_API_KEY) on Railway, where SMTP is blocked on Trial/Hobby,
+// with SMTP_* kept only as a local / Railway Pro fallback.
+// Without either, the form says so and nothing breaks. Every car, part and plan belongs to a user
 // (cars.user_id); a signed-in user sees ONLY their own garage.
 // Unauthenticated visitors see nothing except the login / sign-up page.
 //
@@ -142,33 +144,55 @@ if (!process.env.SESSION_SECRET) {
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 
 // ---- Outgoing email (password reset) -------------------------------------
-// SMTP is configured ONLY by environment variables — no credentials
-// are ever hard-coded here (see README "Password reset" for the free
-// Brevo setup). If SMTP_HOST is not set, mail is simply not
-// configured: the forgot-password form says so and nothing breaks.
-// SMTP_SECURE=true means implicit TLS (port 465); the default is
-// STARTTLS on port 587.
+// Railway blocks ALL outbound SMTP on Free, Trial and Hobby plans
+// ("SMTP is only available on the Pro plan and above"), so SMTP
+// cannot work on the user's Railway Trial plan — no host or port
+// helps, Gmail included. The working path on Railway is therefore
+// Brevo's HTTPS API (port 443, which Railway allows):
+// POST https://api.brevo.com/v3/smtp/email with an api-key header.
+// That is used whenever BREVO_API_KEY is set. SMTP (nodemailer)
+// is kept only as a fallback for local development and for
+// Railway Pro, used when no Brevo API key is set.
+// Both paths are configured ONLY by environment variables — no
+// credentials are ever hard-coded here (see README "Password reset").
+// The Brevo sender is BREVO_SENDER, falling back to SMTP_FROM so
+// an existing SMTP_FROM still works; it must be a sender verified
+// in Brevo (Settings → Senders & IPs).
+const BREVO_API_KEY = process.env.BREVO_API_KEY || '';
+const BREVO_SENDER = (process.env.BREVO_SENDER || '').trim();
+const BREVO_API_URL = (process.env.BREVO_API_URL || 'https://api.brevo.com/v3/smtp/email').trim();
+// SMTP fallback — see below. SMTP_SECURE=true means implicit TLS
+// (port 465); the default is STARTTLS on port 587.
 const SMTP_HOST = (process.env.SMTP_HOST || '').trim();
 const SMTP_PORT = parseInt(process.env.SMTP_PORT || '587', 10) || 587;
 const SMTP_USER = (process.env.SMTP_USER || '').trim();
 const SMTP_PASS = process.env.SMTP_PASS || '';
 const SMTP_FROM = (process.env.SMTP_FROM || '').trim();
 const SMTP_SECURE = String(process.env.SMTP_SECURE || '').toLowerCase() === 'true';
-// All four are needed for a send to work: Brevo rejects mail when the
-// login is wrong, and rejects the message when the sender is not a
-// verified Brevo sender, so a half-filled config is treated as not
-// set up at all — the forgot form then says which variables are
-// missing instead of failing later with a bare "Load failed".
+const MAIL_SENDER = BREVO_SENDER || SMTP_FROM;
+// Brevo needs only a key and a sender; SMTP needs all four values.
+// A half-filled config is treated as not set up at all — the
+// forgot form then says which variables are missing instead of
+// failing later with a bare "Load failed".
+const BREVO_MISSING = [
+  ['BREVO_API_KEY', BREVO_API_KEY],
+  ['BREVO_SENDER', MAIL_SENDER],
+].filter(([, v]) => !v).map(([name]) => name);
+const brevoConfigured = BREVO_MISSING.length === 0;
 const SMTP_MISSING = [
   ['SMTP_HOST', SMTP_HOST],
   ['SMTP_USER', SMTP_USER],
   ['SMTP_PASS', SMTP_PASS],
   ['SMTP_FROM', SMTP_FROM],
 ].filter(([, v]) => !v).map(([name]) => name);
-const mailConfigured = SMTP_MISSING.length === 0;
+const smtpConfigured = SMTP_MISSING.length === 0;
+const mailConfigured = brevoConfigured || smtpConfigured;
+// Brevo wins when both are set: it is the only path that works on
+// Railway Trial / Hobby, and there is no reason to prefer SMTP.
+const mailProvider = brevoConfigured ? 'brevo' : smtpConfigured ? 'smtp' : null;
 let mailTransporter = null;
 function getMailTransporter() {
-  if (!mailConfigured) return null;
+  if (!smtpConfigured) return null;
   if (!mailTransporter) {
     mailTransporter = nodemailer.createTransport({
       host: SMTP_HOST,
@@ -186,8 +210,70 @@ function getMailTransporter() {
   }
   return mailTransporter;
 }
+// Sends one password-reset email via the Brevo HTTPS API, using the
+// built-in fetch (Node 18+) — no new dependency. The reset link and
+// wording are the same as the SMTP email. Throws an Error tagged
+// with provider 'brevo' and brevoStatus so the caller can turn it
+// into an actionable message; the API key is never put in an error.
+async function sendResetEmailViaBrevo(to, resetUrl) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(BREVO_API_URL, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'api-key': BREVO_API_KEY,
+      },
+      body: JSON.stringify({
+        sender: { name: 'Car Mods', email: MAIL_SENDER },
+        to: [{ email: to }],
+        subject: 'Reset your Car Mods password',
+        textContent: `You asked to reset your Car Mods password.\n\nReset it here (the link works once and expires in 1 hour):\n${resetUrl}\n\nIf you didn't ask for this, you can ignore this email — your password won't change.`,
+        htmlContent: `<p>You asked to reset your Car Mods password.</p><p><a href="${resetUrl}">Reset your password</a> — the link works once and expires in 1 hour.</p><p>If you didn't ask for this, you can ignore this email — your password won't change.</p>`,
+      }),
+      signal: controller.signal,
+    });
+    if (res.ok) return;
+    let detail = '';
+    try {
+      const data = await res.json();
+      if (data && typeof data.message === 'string') detail = data.message;
+      else if (data && typeof data.code === 'string') detail = data.code;
+    } catch (e) { /* Brevo error body is not always JSON — use the status instead. */ }
+    const err = new Error(`Brevo API returned HTTP ${res.status}${detail ? ': ' + detail : ''}`);
+    err.provider = 'brevo';
+    err.brevoStatus = res.status;
+    err.brevoDetail = detail;
+    throw err;
+  } catch (e) {
+    if (e.provider === 'brevo') throw e;
+    // fetch() failure (network, DNS, timeout/abort): tag it the
+    // same way so the caller can name Brevo, not SMTP.
+    const err = new Error(e.name === 'AbortError' ? 'Brevo API request timed out' : `Could not reach Brevo: ${e.message}`);
+    err.provider = 'brevo';
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+// Sends the reset email by whichever path is configured — Brevo
+// HTTPS API first, SMTP only when no Brevo key is set.
+async function sendResetEmail(to, resetUrl) {
+  if (mailProvider === 'brevo') return sendResetEmailViaBrevo(to, resetUrl);
+  const transporter = getMailTransporter();
+  if (!transporter) throw new Error('Email is not configured.');
+  return transporter.sendMail({
+    from: SMTP_FROM,
+    to,
+    subject: 'Reset your Car Mods password',
+    text: `You asked to reset your Car Mods password.\n\nReset it here (the link works once and expires in 1 hour):\n${resetUrl}\n\nIf you didn't ask for this, you can ignore this email — your password won't change.`,
+    html: `<p>You asked to reset your Car Mods password.</p><p><a href="${resetUrl}">Reset your password</a> — the link works once and expires in 1 hour.</p><p>If you didn't ask for this, you can ignore this email — your password won't change.</p>`,
+  });
+}
 if (!mailConfigured) {
-  console.warn(`WARNING: Password reset emails are not configured — missing: ${SMTP_MISSING.join(', ')}. Set SMTP_* in Railway to enable "Forgot password?" (see README.md "Password reset").`);
+  console.warn(`WARNING: Password reset emails are not configured — missing: ${BREVO_MISSING.join(', ')} (Brevo API path) and ${SMTP_MISSING.join(', ')} (SMTP fallback). Set BREVO_API_KEY + BREVO_SENDER in Railway to enable "Forgot password?" (see README.md "Password reset").`);
 }
 
 // Photo uploads are base64 JSON and can be larger than the normal
@@ -1758,10 +1844,10 @@ app.post('/api/auth/logout', dbRequired, asyncHandler(async (req, res) => {
 // - Redeeming a token re-hashes the new password with bcrypt and
 //   deletes ALL of the user's sessions, so they are signed out
 //   everywhere (including any device that may not be theirs).
-// - If SMTP is not configured, the request fails with a clear 503
-//   ("Password reset emails aren't set up yet") and no token is
-//   created — the reset link is never shown in the app, so a token
-//   cannot leak through the UI.
+// - If email sending is not configured, the request fails with a
+//   clear 503 ("Password reset emails aren't set up yet") and no
+//   token is created — the reset link is never shown in the app,
+//   so a token cannot leak through the UI.
 const RESET_TOKEN_TTL_MINUTES = 60;
 const RESET_REQUESTS_PER_HOUR = 5;
 const resetRequestRate = new Map(); // key -> [timestamps]
@@ -1774,6 +1860,25 @@ function resetRequestAllowed(key) {
   return true;
 }
 const RESET_SENT_MESSAGE = 'If an account exists for that email, a password reset link has been sent. The link expires in 1 hour.';
+
+// Turns a Brevo API send failure into a message the site admin
+// can act on, without leaking the API key or the token. The
+// underlying error (status + Brevo's message only) is logged
+// server-side for Railway logs.
+function classifyBrevoError(e) {
+  const status = Number(e.brevoStatus || 0);
+  const detail = String(e.brevoDetail || e.message || '').toLowerCase();
+  if (status === 401 || status === 403 || detail.includes('invalid api key') || detail.includes('unauthorised') || detail.includes('unauthorized') && detail.includes('api key')) {
+    return 'The Brevo API key was rejected — check BREVO_API_KEY in Railway (Brevo → Settings → SMTP & API → API Keys; generate a new key if needed) and redeploy.';
+  }
+  if (status === 400 || detail.includes('sender') || detail.includes('not verified') || detail.includes('unverified') || detail.includes('unauthorized sender') || detail.includes('unauthorised sender')) {
+    return 'Brevo rejected the sender address — check BREVO_SENDER is a sender address verified in Brevo (Settings → Senders & IPs) and redeploy.';
+  }
+  if (detail.includes('timed out') || detail.includes('could not reach brevo') || detail.includes('fetch failed') || detail.includes('getaddrinfo') || detail.includes('econnrefused')) {
+    return 'Could not reach Brevo just now — check your connection and try again; if it keeps failing, check the server logs.';
+  }
+  return 'The reset email couldn’t be sent just now — check BREVO_API_KEY and BREVO_SENDER in Railway and the server logs, then try again.';
+}
 
 // Turns a nodemailer send failure into a message the site admin can
 // act on, without leaking credentials, tokens or SMTP internals.
@@ -1810,7 +1915,10 @@ app.post('/api/auth/forgot-password', dbRequired, asyncHandler(async (req, res) 
     return res.status(429).json({ error: 'Too many reset requests — try again in an hour.' });
   }
   if (!mailConfigured) {
-    return res.status(503).json({ error: `Password reset emails aren’t set up yet — ${SMTP_MISSING.join(', ')} ${SMTP_MISSING.length > 1 ? 'are' : 'is'} missing in Railway. Add ${SMTP_MISSING.length > 1 ? 'them' : 'it'} in the car-mods service → Variables and redeploy (see README “Password reset”).` });
+    // Name the Brevo path, which is the one that works on Railway
+    // Trial/Hobby; the SMTP fallback's missing vars are listed in
+    // the server log, not here, to keep the message short.
+    return res.status(503).json({ error: `Password reset emails aren’t set up yet — ${BREVO_MISSING.join(', ')} ${BREVO_MISSING.length > 1 ? 'are' : 'is'} missing in Railway. Add ${BREVO_MISSING.length > 1 ? 'them' : 'it'} in the car-mods service → Variables and redeploy (see README “Password reset”).` });
   }
   const { rows } = await pool.query('SELECT id, email FROM users WHERE email = $1', [cleanEmail]);
   const user = rows[0];
@@ -1827,21 +1935,19 @@ app.post('/api/auth/forgot-password', dbRequired, asyncHandler(async (req, res) 
   const baseUrl = `${req.protocol}://${req.get('host')}`;
   const resetUrl = `${baseUrl}/reset-password?token=${token}`;
   try {
-    await getMailTransporter().sendMail({
-      from: SMTP_FROM,
-      to: user.email,
-      subject: 'Reset your Car Mods password',
-      text: `You asked to reset your Car Mods password.\n\nReset it here (the link works once and expires in 1 hour):\n${resetUrl}\n\nIf you didn't ask for this, you can ignore this email — your password won't change.`,
-      html: `<p>You asked to reset your Car Mods password.</p><p><a href="${resetUrl}">Reset your password</a> — the link works once and expires in 1 hour.</p><p>If you didn't ask for this, you can ignore this email — your password won't change.</p>`,
-    });
+    // Brevo HTTPS API when BREVO_API_KEY is set (works on Railway
+    // Trial, where SMTP is blocked); SMTP only as the fallback.
+    await sendResetEmail(user.email, resetUrl);
   } catch (e) {
     // The email did not go out: drop the token so a link nobody
     // received can never be used, and say so honestly. Log the
-    // underlying SMTP error (code + message only — never credentials
-    // or the token) so the failure can be diagnosed in Railway logs.
+    // underlying error (code/status + message only — never
+    // credentials or the token) so the failure can be diagnosed
+    // in Railway logs.
     await pool.query('DELETE FROM password_resets WHERE user_id = $1 AND token_hash = $2', [user.id, sha256(token)]);
-    console.error('Password reset email failed:', e.code || '', e.responseCode || '', e.message);
-    return res.status(503).json({ error: classifySmtpError(e) });
+    console.error('Password reset email failed:', e.provider || 'smtp', e.code || e.brevoStatus || '', e.message);
+    const message = e.provider === 'brevo' ? classifyBrevoError(e) : classifySmtpError(e);
+    return res.status(503).json({ error: message });
   }
   res.json({ ok: true, message: RESET_SENT_MESSAGE });
 }));

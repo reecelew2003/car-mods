@@ -31,7 +31,7 @@ Car Mods app, rebuilt as standalone deployable code.
   so the form never reveals which accounts exist, and the reset link
   is never shown in the app — only in the email. Reset requests are
   limited to 5 per hour per email / per IP. This needs email sending
-  set up — see "Password reset" below. Until SMTP is configured, the
+  set up — see "Password reset" below. Until email sending is configured, the
   form says so plainly ("Password reset emails aren't set up yet")
   and the rest of the app works exactly as before.
 - **Sharing one car.** On a car, use **Share car** to turn sharing on.
@@ -660,67 +660,88 @@ whether the email exists, the token is stored only as a hash, and
 the reset link is never shown in the app — only in the email.
 Reset requests are limited to 5 per hour per email / per IP.
 
-**This needs email sending set up.** The app sends mail via SMTP
-(nodemailer), configured only by environment variables — no
-credentials are in the code. Recommended free option: **Brevo**
-(free plan: 300 emails a day, no credit card needed — verified
-Dec 2026):
+**This needs email sending set up — and on Railway it must go
+over HTTPS, not SMTP.** Railway blocks ALL outbound SMTP on Free,
+Trial and Hobby plans ("SMTP is only available on the Pro plan and
+above"), so no SMTP host or port works there — Gmail, Brevo SMTP,
+port 465, none of them. That is why the form used to say "Could
+not reach the email server" even with the right SMTP variables.
+The app therefore sends reset emails through Brevo's **HTTPS API**
+(`POST https://api.brevo.com/v3/smtp/email`, port 443, which
+Railway allows), using the free Brevo plan (300 emails a day, no
+credit card needed — verified Dec 2026). SMTP is kept only as a
+fallback for local development and Railway Pro, and is only used
+when no Brevo API key is set. No credentials are in the code —
+everything is environment variables.
 
-1. Create a free account at https://www.brevo.com/ and, in Brevo,
-   go to **Settings → SMTP & API → SMTP** and generate an SMTP key.
-   Also add a verified sender address (Settings → Senders & IPs) —
-   Brevo only sends from addresses you have verified.
-2. In Railway, in the car-mods service → Variables, add:
-   - Name: `SMTP_HOST` — Value: `smtp-relay.brevo.com`
-   - Name: `SMTP_PORT` — Value: `587`
-   - Name: `SMTP_USER` — Value: your Brevo SMTP login (shown on that
-     same Brevo page, in the form `xxx@smtp-brevo.com`)
-   - Name: `SMTP_PASS` — Value: the SMTP key you generated (not your
-     Brevo API key and not your Brevo account password)
-   - Name: `SMTP_FROM` — Value: your verified sender address, e.g.
-     `noreply@yourdomain.com` (or any verified sender)
-   Then **Deploy** / redeploy the service. (`SMTP_SECURE` is only
-   needed if you use port 465 — set it to `true` then; port 587
-   uses STARTTLS by default.)
-3. Test it: log out, tap **Forgot password?**, enter your email, and
+1. Create a free account at https://www.brevo.com/ (if you haven't
+   already) and verify a sender address in Brevo: **Settings →
+   Senders & IPs** — Brevo only sends from addresses you have
+   verified. Your sender is `Projectsrlg5@gmail.com` — Brevo
+   verifies a Gmail address by sending it a code, which is enough
+   to send. Caveat: DKIM/DMARC authentication cannot be added for
+   a gmail.com address (Google owns that domain), so Brevo shows a
+   warning about Google/Yahoo/Microsoft sender requirements and
+   some providers may be stricter with mail from it — if reset
+   emails ever land in spam, that is the likely reason, and the
+   fix is a sender on a domain you own (with DKIM/DMARC set up in
+   Brevo). The address still works as the sender.
+2. Get a Brevo API key: in Brevo, go to **Settings → SMTP & API →
+   API Keys** and tap **Generate a new API key** (this is the API
+   key, not the SMTP key — the SMTP key does not work for the API).
+   Copy it — you only get to see it once. Never paste it in chat.
+3. In Railway, in the car-mods service → Variables, add:
+   - Name: `BREVO_API_KEY` — Value: the API key you just generated
+   - Name: `BREVO_SENDER` — Value: your verified sender address,
+     e.g. `Projectsrlg5@gmail.com` (if you already have `SMTP_FROM`
+     set to that address, that is used as the sender instead, so
+     `BREVO_SENDER` is optional — but setting it is clearer)
+   Then **Deploy** / redeploy the service, and wait for the deploy
+   to finish before trying the form — tapping it mid-redeploy
+   gives a "Load failed" / could-not-reach error.
+4. Test it: log out, tap **Forgot password?**, enter your email, and
    check your inbox (and spam) for "Reset your Car Mods password".
 
-Any other SMTP provider works the same way — just set the same five
-variables to that provider's host, port, username, password and
-from-address. **Without SMTP set up** the forgot-password form says
-which variables are missing (e.g. "SMTP_USER, SMTP_PASS are missing
-in Railway") and no token is created; everything else in the app
-works as normal. All four of `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`
-and `SMTP_FROM` are required — a half-filled set counts as not set
-up, because Brevo rejects the send anyway.
+**You can remove or ignore the SMTP variables on Railway Trial:**
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` and `SMTP_PASS` are no longer
+used when `BREVO_API_KEY` is set — they only matter for the local /
+Railway Pro SMTP fallback. If you use that fallback instead, set
+the same four plus `SMTP_FROM` to that provider's host, port,
+username, password and from-address (`SMTP_SECURE=true` only for
+port 465; port 587 uses STARTTLS by default). **Without any email
+sending set up** the forgot-password form says which variables are
+missing (e.g. "BREVO_API_KEY, BREVO_SENDER are missing in
+Railway") and no token is created; everything else in the app
+works as normal.
 
-**If the form shows "Load failed":** that is the browser saying the
-request never got an answer at all — not a wrong password or a
-missing account. The usual causes, in order:
-1. **Railway was redeploying** when you tapped the button (for
-   example right after adding the SMTP variables and hitting
-   Deploy) — the server was briefly down. Wait a minute and try
-   again.
-2. **The SMTP variables are wrong or incomplete** — the request
-   now fails fast (within ~10 seconds) with a specific message
-   instead: "The email login was rejected" means SMTP_USER /
-   SMTP_PASS are wrong (SMTP_USER must be the `xxx@smtp-brevo.com`
-   login, not your Brevo account email); "Brevo rejected the
-   sender address" means SMTP_FROM is not a sender verified in
-   Brevo (Settings → Senders & IPs); "Could not reach the email
-   server" means SMTP_HOST / SMTP_PORT are wrong. Check the
-   variables in the car-mods service → Variables, then Deploy.
-   The underlying SMTP error is also logged server-side, so it
-   shows in Railway → Deployments → Logs.
-3. **Your connection dropped** — check your connection and retry.
+**If the form shows an error:** the request now fails fast with a
+specific message instead of a bare "Load failed":
+- "The Brevo API key was rejected" — `BREVO_API_KEY` is wrong or
+  revoked; generate a new one in Brevo → Settings → SMTP & API →
+  API Keys and replace it in Railway, then Deploy.
+- "Brevo rejected the sender address" — `BREVO_SENDER` is not a
+  sender verified in Brevo (Settings → Senders & IPs); verify it
+  there, then Deploy.
+- "Could not reach Brevo just now" — Brevo was unreachable at that
+  moment; wait a minute and try again.
+- With the SMTP fallback only: "The email login was rejected"
+  means SMTP_USER / SMTP_PASS are wrong; "Could not reach the
+  email server" means SMTP_HOST / SMTP_PORT are wrong — and on
+  Railway Trial/Hobby that last one is expected, because SMTP is
+  blocked there: switch to the Brevo API above instead.
+The underlying error is also logged server-side, so it shows in
+Railway → Deployments → Logs. **If the form shows "Load failed":**
+that is the browser saying the request never got an answer at all
+— usually Railway was redeploying when you tapped the button.
+Wait a minute and try again, or check your connection.
 
 The forgot-password request itself times out after 30 seconds in
-the app, so a bad SMTP setup can no longer leave it hanging until
+the app, so a bad email setup can no longer leave it hanging until
 the browser gives up.
 
 ## Features
 
-- **Forgot password / password reset:** "Forgot password?" on the log-in page emails a one-time link (1 hour, single-use); using it sets a new password and signs the user out everywhere. Needs SMTP set up — free via Brevo (300 emails/day) — see "Password reset" above. Until then the form says so plainly and nothing else changes.
+- **Forgot password / password reset:** "Forgot password?" on the log-in page emails a one-time link (1 hour, single-use); using it sets a new password and signs the user out everywhere. Needs email sending set up — free via the Brevo HTTPS API (300 emails/day), because Railway blocks SMTP on Trial/Hobby — see "Password reset" above. Until then the form says so plainly and nothing else changes.
 - **Usernames and following:** pick a public @username when you sign up (3–20 characters, letters/numbers/underscores, unique, **permanent once set — it can never be changed or removed**); follow shared builds from their share link and see them in the **Following** section, with the owner's @username and a link to the read-only build. Following only works while a car is shared, and emails are never shown to other users — see "Sign-in and privacy" above.
 - **Photos:** add photos to a build (up to 10 per car, 5 MB each, JPEG/PNG/WebP, stored in Postgres so they survive redeploys), with captions, a gallery with a lightbox, and the first photo as the car's cover image. Photos of shared builds are visible on the share link; private cars' photos are never exposed — see "Photos" above.
 - **Photo map:** photographers post photos pinned where they were taken on a separate **Photo map** page (`/map`, linked from the **Community** dropdown) — tap the map to drop a pin, with a photo, optional caption and optional link to one of your own cars. Pins are public to all signed-in users, show the photographer's @username only, and only the poster (or a site admin) can delete one — see "Photo map" above.
@@ -965,11 +986,17 @@ You need a Railway account and a GitHub account.
      Only needed for the model in "Look up by registration"; without
      them the lookup still works from DVLA alone and leaves the model
      for you to pick. See "Registration lookup" above.
+   - (Optional) Name: `BREVO_API_KEY`, `BREVO_SENDER` — Value: your
+     Brevo API key and your verified sender address. Only needed
+     for "Forgot password?" emails; without them the form says
+     email sending isn't set up yet and everything else works.
+     Free via Brevo — see "Password reset" above. This is the
+     path that works on Railway Trial/Hobby, where SMTP is blocked.
    - (Optional) Name: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
      `SMTP_PASS`, `SMTP_FROM` — Value: your SMTP provider's settings.
-     Only needed for "Forgot password?" emails; without them the form
-     says email sending isn't set up yet and everything else works.
-     Free via Brevo — see "Password reset" above.
+     Only used as the "Forgot password?" fallback when no Brevo API
+     key is set (local development / Railway Pro — Railway blocks
+     SMTP on Trial/Hobby). Free via Brevo — see "Password reset" above.
    
    `PORT` is set automatically by Railway; do not set it yourself.
 5. **Open the app.** Railway gives the service a domain under

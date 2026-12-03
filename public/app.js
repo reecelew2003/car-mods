@@ -619,7 +619,7 @@ const gbp = (pence) => pence == null ? '—' : '£' + (pence / 100).toFixed(2).r
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // timeoutMs (optional): aborts a request that hangs — used for the
-// forgot-password call, where a bad SMTP setup used to leave the
+// forgot-password call, where a bad email setup used to leave the
 // request hanging until iOS Safari gave up with a bare "Load failed".
 // A fetch() that never reaches the server (server down, redeploying,
 // connection dropped) rejects with Safari's "Load failed" TypeError;
@@ -1010,7 +1010,7 @@ $('#forgot-form').addEventListener('submit', async (e) => {
   errEl.classList.add('hidden');
   msgEl.classList.add('hidden');
   try {
-    // 30s cap: a bad SMTP setup must not leave this request hanging
+    // 30s cap: a bad email setup must not leave this request hanging
     // until the browser gives up with a bare "Load failed".
     const data = await api('/api/auth/forgot-password', 'POST', { email: f.get('email') }, 30000);
     msgEl.textContent = data.message || 'If an account exists for that email, a password reset link has been sent.';
