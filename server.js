@@ -988,6 +988,47 @@ app.get('/api/health', (req, res) => {
 // Wheelbase.
 const WHEELBASE_API = 'https://www.wheelbasealloys.com/API/bz';
 const WHEELBASE_BASE = 'https://www.wheelbasealloys.com';
+// Wheelbase product pictures, verified live 3 Dec 2026: Wheelbase's
+// own product pages serve their main image from
+// https://cdn4.wheelbasealloys.com/product-images/<filename>, where
+// <filename> is the ImageMedium / primaryImage filename the API
+// returns (e.g. "product-797973_733.jpg" — HEAD on that URL returns
+// 200 image/jpeg; checked 12/12 for a Fiesta 17" fitment list and
+// 12/12 for a "Bola wheels" search). The search API also returns a
+// full supplier photo URL in attributes.wheelPhoto1 (also 12/12
+// HEAD 200), kept as a fallback when Wheelbase gives no filename.
+// A wheel with neither gets image_url null — never guess a URL.
+const WHEELBASE_CDN = 'https://cdn4.wheelbasealloys.com/product-images/';
+const WHEELBASE_PAGE_SIZE = 12; // wheels shown per page, see below.
+function wheelbaseImageUrl(p) {
+  const file = (typeof p.ImageMedium === 'string' && p.ImageMedium.trim())
+    || (typeof p.primaryImage === 'string' && p.primaryImage.trim()) || '';
+  if (file) {
+    if (/^https?:\/\//i.test(file)) return file;
+    if (!file.includes('/')) return WHEELBASE_CDN + encodeURIComponent(file);
+  }
+  const photo = p.attributes && typeof p.attributes.wheelPhoto1 === 'string' ? p.attributes.wheelPhoto1.trim() : '';
+  if (/^https?:\/\//i.test(photo)) return photo;
+  return null;
+}
+function parsePage(req) {
+  const p = Number(req.query.page);
+  return Number.isFinite(p) && p >= 1 ? Math.min(Math.floor(p), 1000) : 1;
+}
+// Slice a full Wheelbase listing array into one page. The server
+// fetches (and caches) the full list once per query, then pages
+// through it — so "Load more" never re-fetches from Wheelbase and
+// never repeats a wheel already shown.
+function paginateListings(listings, page) {
+  const start = (page - 1) * WHEELBASE_PAGE_SIZE;
+  return {
+    listings: listings.slice(start, start + WHEELBASE_PAGE_SIZE),
+    page,
+    page_size: WHEELBASE_PAGE_SIZE,
+    has_more: start + WHEELBASE_PAGE_SIZE < listings.length,
+    total: listings.length,
+  };
+}
 const WHEELBASE_BRANDS = [
   'Bola', 'Japan Racing', 'BBS', 'OZ', 'MSW', 'Rotiform', 'Sparco',
   'Enkei', 'Rays', 'Work', '3SDM', 'Rota', 'Wolfrace', 'Calibre',
@@ -1037,7 +1078,7 @@ function mapWheelbaseProduct(p) {
     price_pence: price != null && Number.isFinite(price) ? Math.round(price * 100) : null,
     price_label: price != null && Number.isFinite(price) ? '£' + price.toFixed(2).replace(/\.00$/, '') + ' · set of 4' : null,
     url: permalink ? `${WHEELBASE_BASE}/alloy-wheels/${permalink}` : `${WHEELBASE_BASE}/search?q=${encodeURIComponent(name)}`,
-    image_url: attrs.wheelPhoto1 || null,
+    image_url: wheelbaseImageUrl(p),
     seller: 'Wheelbase Alloys',
   };
 }
@@ -1045,9 +1086,13 @@ function mapWheelbaseProduct(p) {
 app.get('/api/finder/wheelbase', requireAuth, asyncHandler(async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 200);
   if (!q) return res.status(400).json({ error: 'Add a search term first.' });
+  const page = parsePage(req);
   const cacheKey = q.toLowerCase();
   const cached = wheelbaseCache.get(cacheKey);
+  // Cached value holds the FULL listing array (see below); each page
+  // is sliced from it, so paging never re-fetches from Wheelbase.
   if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+    if (cached.result.listings) return res.json({ ...cached.result, ...paginateListings(cached.result.listings, page), cached: true });
     return res.json({ ...cached.result, cached: true });
   }
   const searched = [];
@@ -1086,11 +1131,9 @@ app.get('/api/finder/wheelbase', requireAuth, asyncHandler(async (req, res) => {
     if (!item || seen.has(item.url)) continue;
     seen.add(item.url);
     listings.push(item);
-    if (listings.length >= 12) break;
   }
   const result = {
-    listings,
-    total: products.length,
+    listings, // full list — paginated per request below, not here.
     searched_terms: searched,
     message: listings.length ? null
       : 'No Wheelbase alloys matched that search. Wheelbase search works by wheel brand or model — try a brand like Bola, Japan Racing or BBS, or use the Wheelbase fitment guide link.',
@@ -1099,7 +1142,7 @@ app.get('/api/finder/wheelbase', requireAuth, asyncHandler(async (req, res) => {
   };
   wheelbaseCache.set(cacheKey, { at: Date.now(), result });
   if (wheelbaseCache.size > 50) wheelbaseCache.delete(wheelbaseCache.keys().next().value);
-  res.json(result);
+  res.json({ ...result, ...paginateListings(listings, page) });
 }));
 
 // ---- Wheelbase fitment by vehicle (PCD) ---------------------------------
@@ -1236,7 +1279,7 @@ function mapFitmentProduct(p) {
     price_pence: price != null && Number.isFinite(price) ? Math.round(price * 100) : null,
     price_label: price != null && Number.isFinite(price) ? '£' + price.toFixed(2).replace(/\.00$/, '') + ' · set of 4' : null,
     url: `${WHEELBASE_BASE}/alloy-wheels/${p.Permalink}`,
-    image_url: null, // getProducts only gives an image filename, not a URL — never guess one.
+    image_url: wheelbaseImageUrl(p), // ImageMedium filename -> Wheelbase CDN (see above).
     seller: 'Wheelbase Alloys',
   };
 }
@@ -1271,9 +1314,12 @@ app.get('/api/finder/wheelbase-fitment', dbRequired, requireAuth, asyncHandler(a
   const car = await ownCar(req.user.id, carId);
   if (!car) return res.status(404).json({ error: 'Car not found.' });
   const wantedSize = req.query.size ? Number(req.query.size) : null;
+  const page = parsePage(req);
   const cacheKey = carId + ':' + (wantedSize || 'auto');
   const cached = fitmentCache.get(cacheKey);
   if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+    // Cached value holds the FULL listing array; slice one page from it.
+    if (Array.isArray(cached.result.listings)) return res.json({ ...cached.result, ...paginateListings(cached.result.listings, page), cached: true });
     return res.json({ ...cached.result, cached: true });
   }
   let resolved;
@@ -1316,11 +1362,9 @@ app.get('/api/finder/wheelbase-fitment', dbRequired, requireAuth, asyncHandler(a
     });
   }
   let products = [];
-  let total = 0;
   try {
     const data = await wbApi({ c: 'SelectorSearch', m: 'getProducts', sizeId: chosen.id, variantId: variant.ID, displayIncompleteProducts: false, isSwamperSession: 0 });
     products = Array.isArray(data.products) ? data.products : [];
-    total = data.productCount || products.length;
   } catch (e) {
     console.error('Wheelbase fitment products failed:', e.message);
     return res.json({
@@ -1340,7 +1384,6 @@ app.get('/api/finder/wheelbase-fitment', dbRequired, requireAuth, asyncHandler(a
     seen.add(item.url);
     item.size_inch = chosen.inch;
     listings.push(item);
-    if (listings.length >= 12) break;
   }
   // PCD from Wheelbase's own fitment data on one of these wheels.
   let pcdInfo = null;
@@ -1356,8 +1399,8 @@ app.get('/api/finder/wheelbase-fitment', dbRequired, requireAuth, asyncHandler(a
     offset_max: pcdInfo ? pcdInfo.offset_max : null,
     sizes: sizeNums,
     size_inch: chosen.inch,
-    listings,
-    total,
+    listings, // full list — paginated per request below, not here.
+    total: listings.length,
     wheelbase_url: `${WHEELBASE_BASE}/alloy-wheels/${maker.Rewrite}/${model.Rewrite}/${variant.Rewrite}/${chosen.rewrite}`,
     fitment_url: WHEELBASE_FITMENT_GUIDE,
     message: pcdInfo ? null
@@ -1367,7 +1410,7 @@ app.get('/api/finder/wheelbase-fitment', dbRequired, requireAuth, asyncHandler(a
   };
   fitmentCache.set(cacheKey, { at: Date.now(), result });
   if (fitmentCache.size > 50) fitmentCache.delete(fitmentCache.keys().next().value);
-  res.json(result);
+  res.json({ ...result, ...paginateListings(listings, page) });
 }));
 
 // ---- Similar cars for sale (eBay, Facebook Marketplace, AutoTrader) ----

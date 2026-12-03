@@ -244,6 +244,10 @@ input:focus, select:focus, textarea:focus {
   border-radius:12px; padding:12px; margin-top:10px;
 }
 .wb-img { width:110px; height:110px; object-fit:cover; border-radius:10px; flex:none; }
+.wb-img-placeholder { display:flex; align-items:center; justify-content:center; background:var(--surface-muted, #2a2a3a); color:var(--muted); font-size:13px; text-align:center; }
+.wb-more { margin-top:12px; }
+.wb-load-more { width:100%; }
+.wb-cards { display:flex; flex-direction:column; gap:12px; }
 .wb-body { flex:1; min-width:0; }
 .wb-body h4 { margin:0 0 4px; }
 .wb-body h4 + span { font-weight:700; color:#fbbf24; }

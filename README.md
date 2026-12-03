@@ -239,6 +239,18 @@ Car Mods app, rebuilt as standalone deployable code.
   wheelbasealloys.com. Each card has an **Add to parts** button that
   adds that wheel to the selected car's tracker as Watching, with
   seller "Wheelbase Alloys" and the Wheelbase link in its notes.
+  Each card shows a picture of the wheel: the picture comes from
+  Wheelbase itself — the `ImageMedium` filename the API returns,
+  served from `https://cdn4.wheelbasealloys.com/product-images/`
+  (verified live: 12/12 pictures load for a "Bola wheels" search and
+  12/12 for a Fiesta 17" fitment list), with the supplier photo URL
+  in `wheelPhoto1` as a fallback. A wheel with no picture from
+  Wheelbase shows a "No photo" placeholder instead of a broken
+  image. The picker shows 12 wheels at a time, with a **Load more
+  wheels** button that appends the next 12 (pictures, prices and
+  + Add to parts included) until there are none left — "No more
+  wheels — you've seen all N." — paging through the full list
+  Wheelbase returned, without repeating a wheel already shown.
   Wheelbase's keyword search matches wheel brand / model names
   (e.g. "Bola", "Japan Racing", "BBS") — a car name on its own
   returns nothing, because Wheelbase finds wheels by vehicle
@@ -258,8 +270,12 @@ Car Mods app, rebuilt as standalone deployable code.
   wheels (or tap the "wheels" category chip): the app first shows a
   **"Wheels that fit \<your car\>"** section, with the car's PCD
   (e.g. `PCD 4x108 · offset 30–43mm`) and only wheels Wheelbase has
-  fitment-checked for that exact vehicle, each with an **Add to
-  parts** button (the PCD is saved in the part's notes). It works by
+  fitment-checked for that exact vehicle, each with a picture (from
+  the same Wheelbase image source as above — the fitment API only
+  gives an image filename, which is turned into a Wheelbase CDN
+  URL), its price, and an **Add to parts** button (the PCD is saved
+  in the part's notes). It also pages 12 at a time with a **Load more
+  wheels** button, the same as the brand search. It works by
   resolving your car through Wheelbase's own fitment guide —
   make → model → variant (year range) → wheel size — using
   Wheelbase's JSON API
@@ -277,8 +293,12 @@ Car Mods app, rebuilt as standalone deployable code.
   isn't listed by Wheelbase, the car has no year, or Wheelbase can't
   be reached, the finder says so instead of guessing a PCD — and
   the brand-keyword Wheelbase search below it still works as a
-  fallback. The endpoint is `GET /api/finder/wheelbase-fitment?carId=<id>&size=<inch>`
+  fallback. The endpoint is `GET /api/finder/wheelbase-fitment?carId=<id>&size=<inch>&page=<n>`
   (signed in only, your own car only; results cached 10 minutes).
+  The brand search is `GET /api/finder/wheelbase?q=<query>&page=<n>` —
+  both return `page`, `page_size` (12), `has_more` and `total`, and
+  the full list is cached once per query so paging never re-fetches
+  from Wheelbase.
 - **Similar cars for sale — eBay, Facebook Marketplace, AutoTrader.**
   On each car there is a **Similar cars** section (pick it from the Section dropdown). It builds a search on
   each site from that car's own specs — make + model + trim where
